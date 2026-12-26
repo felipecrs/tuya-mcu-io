@@ -16,7 +16,7 @@
 
 uint8_t  link_cmd;
 uint16_t link_len;
-uint8_t  link_data[LINK_RX_MAX];
+LINK_DATA_MEM uint8_t link_data[LINK_RX_MAX];
 
 static uint8_t  state, sum, gap, tx_sum, heartbeat_seen;
 static uint16_t idx;

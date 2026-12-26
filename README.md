@@ -34,7 +34,9 @@ A port provides a `config.h` (see `sim/config.h`, with at least one output and o
 - leave the outputs off while the chip is in reset and in the bootloader
 - report the same version to `app_init()` as `tools/mkimage.py` writes in the image footer
 
-The core compiles with GCC, with [SDCC](https://sdcc.sourceforge.net/) for [8051](https://en.wikipedia.org/wiki/Intel_MCS-51) (large memory model) and [STM8](https://en.wikipedia.org/wiki/STM8), and for [Cortex-M0](https://en.wikipedia.org/wiki/ARM_Cortex-M). It has not run on any of those chips. With an empty HAL, the 8051 bootloader takes 3.7 KB of flash, close to the 4 KB LDROM of Nuvoton's small 8051 chips. In the small memory model with the receive buffer (`link_data`) declared `__xdata` it takes 2.9 KB.
+The core compiles with GCC, with [SDCC](https://sdcc.sourceforge.net/) for [8051](https://en.wikipedia.org/wiki/Intel_MCS-51) and [STM8](https://en.wikipedia.org/wiki/STM8), and for [Cortex-M0](https://en.wikipedia.org/wiki/ARM_Cortex-M). It has not run on any of those chips.
+
+An 8051 port has to use SDCC's small memory model, with `#define LINK_DATA_MEM __xdata` in `config.h`. With a minimal HAL the bootloader then takes 3.3 KB of the 4 KB LDROM on Nuvoton's small 8051 chips; in the large model it doesn't fit.
 
 ## Known limits
 
