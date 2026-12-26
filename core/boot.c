@@ -7,12 +7,15 @@
 #define PACKET_SIZE_CODE    0x00    /* 0x0A reply: 256-byte data packets */
 #define WAIT_TIMEOUT_MS     15000   /* the app asked for an update, none came */
 
+#if LINK_RX_MAX < 4 + 256
+#error "the bootloader needs a whole data packet: LINK_RX_MAX of 260 or more"
+#endif
+
 enum {
-    ST_RESCUE,      /* no valid app: wait for an update for ever */
+    ST_RESCUE,      /* no valid app, or a failed update: only a 0x0A helps */
     ST_WAIT,        /* asked to update, app still whole */
     ST_READY,       /* 0x0A accepted */
-    ST_RECV,        /* writing: the app is invalid from here on */
-    ST_FAIL         /* write or CRC error: only a new 0x0A helps */
+    ST_RECV         /* writing: the app is invalid from here on */
 };
 
 static uint8_t  state;
@@ -85,14 +88,14 @@ static void finish(void)
 
     /* the length check ties the footer to the end of what was sent */
     if (flash32(footer + FOOTER_OFS_LEN) != footer || !image_ok(footer)) {
-        state = ST_FAIL;
+        state = ST_RESCUE;
         return;
     }
     for (i = 0; i < RECORD_SIZE; i++)
         record[i] = hal_flash_read(footer + i);
     hal_flash_write(RECORD_ADDR, record, RECORD_SIZE);  /* erased by the first packet */
     if (!boot_app_valid()) {
-        state = ST_FAIL;
+        state = ST_RESCUE;
         return;
     }
     link_send_empty(TCMD_OTA_DATA);
@@ -107,7 +110,6 @@ static void data(void)
 
     if (link_len < 4 || (state != ST_READY && state != ST_RECV))
         return;
-    idle_ms = 0;
     off = be32(link_data);
     n = link_len - 4;
 
@@ -134,7 +136,7 @@ static void data(void)
     hal_flash_write(off, p, n);
     for (i = 0; i < n; i++) {
         if (hal_flash_read(off + i) != p[i]) {
-            state = ST_FAIL;
+            state = ST_RESCUE;
             return;
         }
     }
@@ -142,16 +144,31 @@ static void data(void)
     link_send_empty(TCMD_OTA_DATA);
 }
 
+/* The outputs are off while the bootloader runs. Say so, or the module keeps
+ * showing what they were. */
+static void report_outputs_off(void)
+{
+    uint8_t i;
+
+    link_begin(TCMD_DP_REPORT, DP_SIZE * NUM_OUTPUTS);
+    for (i = 0; i < NUM_OUTPUTS; i++)
+        link_put_dp(DP_OUTPUT_FIRST + i, 0);
+    link_end();
+}
+
 static void handle_frame(void)
 {
     /* version 0.0.0 makes the update entity offer an install */
-    if (link_handshake("0.0.0"))
+    if (link_handshake("0.0.0")) {
+        /* after a failed update tuya: may never ask for the datapoints */
+        if (link_cmd == TCMD_HEARTBEAT)
+            report_outputs_off();
         return;
+    }
     switch (link_cmd) {
     case TCMD_DP_DELIVER:
     case TCMD_DP_QUERY:
-        /* no datapoints, but tuya: needs a report to finish its init */
-        link_send_empty(TCMD_DP_REPORT);
+        report_outputs_off();
         break;
     case TCMD_OTA_START:
         if (link_len >= 4)

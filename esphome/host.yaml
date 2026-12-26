@@ -1,5 +1,6 @@
 # ESPHome on the PC (host platform), talking to the simulated MCU. test.sh
-# builds and runs both. On a real device only the `uart:` pins differ.
+# builds and runs both. A real device has its chip platform, Wi-Fi and OTA
+# instead of `host:`, and `uart:` pins instead of `port:`.
 substitutions:
   name: tuya-mcu-io-host
   uart_port: /tmp/tuya-mcu-io-esp
@@ -46,3 +47,5 @@ update:
     name: MCU firmware
     uart_id: mcu_uart
     source: ${mcu_manifest}
+    # refuses a manifest built for another MCU (IMAGE_MAGIC in config.h)
+    chip_family: TSIM

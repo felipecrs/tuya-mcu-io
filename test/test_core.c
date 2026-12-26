@@ -31,6 +31,7 @@ static int jumps;
 static uint32_t update_size;
 static long power = -1;             /* flash operations left; -1 = no limit */
 static jmp_buf power_lost;
+static long stuck = -1;             /* a flash address that does not program */
 
 void hal_tx(uint8_t b)
 {
@@ -66,7 +67,8 @@ void hal_flash_write(uint32_t a, const uint8_t *p, uint16_t n)
             longjmp(power_lost, 1);
         if (power > 0)
             power--;
-        flash[a + i] &= p[i];
+        if ((long)(a + i) != stuck)
+            flash[a + i] &= p[i];
     }
 }
 
@@ -165,7 +167,7 @@ static void app_reset(void)
 
 static void test_handshake(void)
 {
-    static const uint8_t all_off[] = {1, 1, 0, 1, 0, 2, 1, 0, 1, 0, 101, 1, 0, 1, 0};
+    static const uint8_t all_off[] = {1, 1, 0, 1, 0, 2, 1, 0, 1, 0, 3, 1, 0, 1, 0, 101, 1, 0, 1, 0};
     const char *product = "{\"p\":\"tuya_io_sim\",\"v\":\"1.0.0\",\"m\":0}";
 
     app_reset();
@@ -196,12 +198,38 @@ static void test_outputs_and_inputs(void)
     txn = 0;
     pins[0] = 1;
     app_run(DEBOUNCE_MS - 1);
-    pins[0] = 0;                            /* a glitch */
-    app_run(100);
-    CHECK(txn == 0);
+    pins[0] = 0;                            /* a glitch: counting starts over */
+    app_run(1);
     pins[0] = 1;
-    app_run(DEBOUNCE_MS);
+    app_run(DEBOUNCE_MS - 1);
+    CHECK(txn == 0);
+    app_run(1);
     CHECK(dp_report(101, 1));
+
+    pins[0] = 1;                            /* already active at start */
+    app_init("1.0.0");
+    send(app_rx, TCMD_DP_QUERY, "", 0);
+    CHECK(frame(0, TCMD_DP_REPORT, NULL) && frame(0, TCMD_DP_REPORT, NULL)[19] == 1);
+}
+
+/* 0x06 records that must change nothing */
+static void test_bad_datapoints(void)
+{
+    static const uint8_t value_type[] = {1, 0x02, 0, 4, 0, 0, 0, 1};
+    static const uint8_t two_bytes[] = {1, DPT_BOOL, 0, 2, 1, 1};
+    static const uint8_t cut_short[] = {2, DPT_BOOL, 0, 1};
+    static const uint8_t huge_len[] = {1, DPT_BOOL, 0xFF, 0xFC, 1};
+
+    app_reset();
+    send(app_rx, TCMD_DP_DELIVER, value_type, sizeof value_type);
+    CHECK(gpio[0] == 0 && frame(0, TCMD_DP_REPORT, NULL));
+    send(app_rx, TCMD_DP_DELIVER, two_bytes, sizeof two_bytes);
+    CHECK(gpio[0] == 0 && frame(0, TCMD_DP_REPORT, NULL));
+    set_dp(1, 1);                           /* leaves a 1 where the value would be */
+    send(app_rx, TCMD_DP_DELIVER, cut_short, sizeof cut_short);
+    CHECK(gpio[1] == 0 && frame(0, TCMD_DP_REPORT, NULL));
+    send(app_rx, TCMD_DP_DELIVER, huge_len, sizeof huge_len);
+    CHECK(frame(0, TCMD_DP_REPORT, NULL));
 }
 
 static void test_max_on_time(void)
@@ -233,9 +261,10 @@ static void test_silent_module(void)
     CHECK(gpio[0] == 1);
     txn = 0;
     app_run(SILENCE_TIMEOUT_MS - 1);
-    CHECK(gpio[0] == 1 && txn == 0);
+    CHECK(gpio[0] == 1 && gpio[2] == 0 && txn == 0);
     app_run(1);
     CHECK(gpio[0] == 0 && dp_report(1, 0));
+    CHECK(gpio[2] == 1 && is(2, TCMD_DP_REPORT, "\x03\x01\x00\x01\x01", 5));    /* safe state "on" */
     txn = 0;
     app_run(100000);
     CHECK(txn == 0);                        /* applied once */
@@ -248,7 +277,7 @@ static void test_bad_input(void)
     static const uint8_t bad_sum[] = {0x55, 0xAA, 0, 0, 0, 0, 0x00};
     static const uint8_t cut_off[] = {0x55, 0xAA, 0, TCMD_DP_DELIVER, 0, 5, 1, 1};
     static const uint8_t bad_len[] = {0x55, 0xAA, 0, 0, 0xFF, 0xFF};
-    static uint8_t big[600];
+    static const uint8_t big[600] = {1, DPT_BOOL, 0, 1, 1};     /* "output 1 on", then padding */
     size_t i;
 
     app_reset();
@@ -264,8 +293,8 @@ static void test_bad_input(void)
         app_rx(bad_len[i]);
     heartbeat();
     CHECK(frame(0, TCMD_HEARTBEAT, NULL));
-    send(app_rx, TCMD_OTA_DATA, big, sizeof big);   /* too long to keep */
-    CHECK(txn == 0);
+    send(app_rx, TCMD_DP_DELIVER, big, sizeof big);     /* too long to keep */
+    CHECK(txn == 0 && gpio[0] == 0);
     heartbeat();
     CHECK(frame(0, TCMD_HEARTBEAT, NULL));
 }
@@ -282,7 +311,10 @@ static void test_app_starts_update(void)
     app_reset();
     set_dp(1, 1);
     send_start(app_rx, 0);
+    send_start(app_rx, FOOTER_SIZE);
     send_start(app_rx, APP_REGION_SIZE + 1);
+    send(app_rx, TCMD_OTA_DATA, "\x00\x00\x13\x88", 4);    /* ignored, but leaves 5000 behind */
+    send(app_rx, TCMD_OTA_START, "\x00\x00", 2);             /* too short to hold a size */
     CHECK(update_size == 0 && gpio[0] == 1);
     send_start(app_rx, 5000);
     CHECK(update_size == 5000 && gpio[0] == 0);
@@ -346,6 +378,14 @@ static void boot_run(uint32_t ms)
         boot_tick();
 }
 
+/* the report a bootloader sends: every output off */
+static int outputs_off(int n)
+{
+    static const uint8_t off[] = {1, 1, 0, 1, 0, 2, 1, 0, 1, 0, 3, 1, 0, 1, 0};
+
+    return is(n, TCMD_DP_REPORT, off, sizeof off);
+}
+
 /* 0x0B; returns 1 if acknowledged */
 static int packet(const image_t *img, uint32_t off, uint32_t n)
 {
@@ -390,11 +430,13 @@ static void test_boot_power_on(void)
     jumps = 0;
     boot_init(0);
     send(boot_rx, TCMD_HEARTBEAT, "", 0);
-    CHECK(is(0, TCMD_HEARTBEAT, "\x00", 1));
+    CHECK(is(0, TCMD_HEARTBEAT, "\x00", 1) && outputs_off(1));
     send(boot_rx, TCMD_PRODUCT, "", 0);
     CHECK(is(0, TCMD_PRODUCT, product, (uint16_t)strlen(product)));
     send(boot_rx, TCMD_DP_QUERY, "", 0);
-    CHECK(is(0, TCMD_DP_REPORT, "", 0));
+    CHECK(outputs_off(0));
+    send(boot_rx, TCMD_DP_DELIVER, "\x01\x01\x00\x01\x01", 5);
+    CHECK(outputs_off(0));
     boot_run(100000);
     CHECK(jumps == 0);
 }
@@ -427,8 +469,17 @@ static void test_boot_rejects(void)
             bad.data[100] ^= 1;                                     /* CRC */
         else if (i == 1)
             bad.data[bad.len - FOOTER_SIZE + FOOTER_OFS_MAGIC] = 'X';   /* target */
-        else
-            bad.data[bad.len - FOOTER_SIZE + FOOTER_OFS_LEN]--;     /* length */
+        else {
+            /* a footer that is right for a shorter image than was sent */
+            uint8_t *f = bad.data + bad.len - FOOTER_SIZE;
+            uint32_t len = bad.len - FOOTER_SIZE - 4;
+            uint16_t crc = crc16(bad.data, len);
+
+            f[FOOTER_OFS_LEN] = (uint8_t)len;
+            f[FOOTER_OFS_LEN + 1] = (uint8_t)(len >> 8);
+            f[FOOTER_OFS_CRC] = (uint8_t)crc;
+            f[FOOTER_OFS_CRC + 1] = (uint8_t)(crc >> 8);
+        }
         install(&old_img);
         jumps = 0;
         boot_init(0);
@@ -451,6 +502,60 @@ static void test_boot_wait_timeout(void)
     CHECK(jumps == 0);
     boot_run(1);
     CHECK(jumps == 1 && boot_app_valid() && flash_holds(&old_img));
+
+    jumps = 0;
+    boot_init(new_img.len);
+    boot_run(10000);
+    send_start(boot_rx, new_img.len);       /* asked again: wait again */
+    boot_run(14999);
+    CHECK(jumps == 0);
+}
+
+static void test_boot_bad_requests(void)
+{
+    int i;
+
+    memset(flash, 0xFF, sizeof flash);
+    boot_init(0);
+    CHECK(!packet(&new_img, 0, 256));       /* no 0x0A yet */
+    send_start(boot_rx, FOOTER_SIZE);
+    CHECK(txn == 0);
+    send_start(boot_rx, APP_REGION_SIZE + 1);
+    CHECK(txn == 0);
+    send_start(boot_rx, 200);
+    CHECK(!packet(&new_img, 0, 256));       /* more than announced */
+    for (i = 0; i < FLASH_SIZE; i++)
+        CHECK(flash[i] == 0xFF);
+}
+
+/* A record with an impossible length must not be followed */
+static void test_boot_bad_record(void)
+{
+    install(&old_img);
+    flash[RECORD_ADDR + FOOTER_OFS_LEN + 3] = 0xFF;
+    CHECK(!boot_app_valid());
+    memset(flash + RECORD_ADDR + FOOTER_OFS_LEN, 0, 4);
+    memset(flash + RECORD_ADDR + FOOTER_OFS_CRC, 0xFF, 2);      /* CRC of nothing */
+    CHECK(!boot_app_valid());
+}
+
+/* Flash that does not take a byte: in the image, then in the record */
+static void test_boot_flash_fault(void)
+{
+    install(&old_img);
+    jumps = 0;
+    boot_init(new_img.len);
+    stuck = 10;
+    CHECK(!packet(&new_img, 0, 256));
+    stuck = -1;
+    CHECK(!packet(&new_img, 0, 256));       /* only a new 0x0A helps */
+
+    send_start(boot_rx, new_img.len);
+    packets(&new_img, 0, new_img.len);
+    stuck = RECORD_ADDR;
+    CHECK(!packet(&new_img, new_img.len, 0) && jumps == 0);
+    stuck = -1;
+    CHECK(transfer(&new_img) && jumps == 1 && boot_app_valid());
 }
 
 /* Lose power at every single flash operation of an update */
@@ -491,6 +596,7 @@ int main(void)
     make_image(&new_img, 3001, 2);
     test_handshake();
     test_outputs_and_inputs();
+    test_bad_datapoints();
     test_max_on_time();
     test_silent_module();
     test_bad_input();
@@ -499,6 +605,9 @@ int main(void)
     test_boot_update();
     test_boot_rejects();
     test_boot_wait_timeout();
+    test_boot_bad_requests();
+    test_boot_bad_record();
+    test_boot_flash_fault();
     test_boot_power_cut();
     printf("core tests passed\n");
     return 0;

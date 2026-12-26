@@ -198,6 +198,9 @@ async def scenario(program, processes):
     sim = processes["sim"] = await mcu("--install", old, "--cut-after", "2500")
     # tuya: notices the restart at its next heartbeat, within 15 s
     await home.wait("MCU firmware", installed("1.0.0"), 40)
+    home.switch("Output 1", True)
+    await sim.expect("output 1 on")
+    await home.wait("Output 1", is_on)
     mark = home.mark("MCU firmware")
     home.install()
     await sim.expect("POWER CUT", 20)
@@ -206,8 +209,9 @@ async def scenario(program, processes):
     await sim.expect("BOOT no valid app")
     await home.wait("MCU firmware", lambda s: s.in_progress, since=mark)
     await home.wait("MCU firmware", lambda s: not s.in_progress, 60)
+    await home.wait("Output 1", is_off, 20)
     assert not any(line.startswith("APP ") for line in sim.lines)
-    print("  update failed; the MCU is still in its bootloader")
+    print("  update failed; the MCU is still in its bootloader, and the switch shows off")
 
     step("press install again")
     home.install()
@@ -225,6 +229,7 @@ async def scenario(program, processes):
     # 35 s after the last frame, which was at most one heartbeat (15 s) earlier
     print(f"  safe state after {elapsed:.0f} s")
     assert 18 < elapsed < 40
+    await sim.expect("output 3 on", 5)              # its safe state is "on"
 
 
 async def main(program):

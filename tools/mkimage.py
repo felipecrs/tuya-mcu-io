@@ -25,7 +25,16 @@ def main():
     ap.add_argument("--manifest", type=Path)
     a = ap.parse_args()
 
-    magic = re.search(r'#define\s+IMAGE_MAGIC\s+"(.{4})"', a.config.read_text()).group(1)
+    config = a.config.read_text()
+
+    def define(name, value):
+        found = re.search(rf"#define\s+{name}\s+{value}", config)
+        if not found:
+            ap.error(f"{a.config}: no #define {name} with a plain value")
+        return found.group(1)
+
+    magic = define("IMAGE_MAGIC", r'"(.{4})"')
+    region = int(define("APP_REGION_SIZE", r"(0x[0-9a-fA-F]+|\d+)[uUlL]*\s"), 0)
     if len(a.version.encode()) > 15:
         ap.error("version is longer than 15 bytes")
     code = a.code.read_bytes() if a.code else random.Random(a.version).randbytes(5000)
@@ -33,6 +42,8 @@ def main():
     footer = struct.pack("<4sIH6x16s", magic.encode(), len(code), binascii.crc_hqx(code, 0xFFFF),
                          a.version.encode())
     image = code + footer
+    if len(image) > region:
+        ap.error(f"the image is {len(image)} bytes, APP_REGION_SIZE is {region}")
     a.out.write_bytes(image)
 
     if a.manifest:

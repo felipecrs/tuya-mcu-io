@@ -14,7 +14,8 @@ CFLAGS="-std=c99 -Wall -Wextra -Werror -pedantic -O2 -Icore -Isim"
 
 echo "== core tests"
 mkdir -p build
-gcc $CFLAGS test/test_core.c core/*.c -o build/test_core
+gcc $CFLAGS -g -fsanitize=address,undefined -fno-sanitize-recover=all \
+  test/test_core.c core/*.c -o build/test_core
 build/test_core
 
 echo "== build the simulated MCU, its images and ESPHome ($ESPHOME)"

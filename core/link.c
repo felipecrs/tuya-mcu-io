@@ -106,6 +106,15 @@ void link_send_empty(uint8_t cmd)
     link_end();
 }
 
+void link_put_dp(uint8_t dp, uint8_t value)
+{
+    link_put(dp);
+    link_put(DPT_BOOL);
+    link_put(0);
+    link_put(1);
+    link_put(value);
+}
+
 static void put_str(const char *s)
 {
     while (*s)

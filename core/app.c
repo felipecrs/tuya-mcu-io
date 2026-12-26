@@ -6,6 +6,12 @@
 #include "link.h"
 #include "tuya.h"
 
+/* shortcut: a port without inputs or without outputs does not build, and the
+ * debounce counter is one byte. Lift these with the first port that needs it. */
+#if NUM_OUTPUTS < 1 || NUM_INPUTS < 1 || DEBOUNCE_MS > 255
+#error "needs at least one output, one input, and DEBOUNCE_MS up to 255"
+#endif
+
 static const uint32_t max_on_ms[NUM_OUTPUTS] = OUTPUT_MAX_ON_MS;
 static const uint8_t safe_state[NUM_OUTPUTS] = OUTPUT_SAFE_STATE;
 
@@ -26,21 +32,10 @@ static void set_output(uint8_t i, uint8_t on)
 }
 
 /* ---- datapoint reports ----------------------------------------------- */
-#define DP_SIZE 5
-
-static void put_dp(uint8_t dp, uint8_t value)
-{
-    link_put(dp);
-    link_put(DPT_BOOL);
-    link_put(0);
-    link_put(1);
-    link_put(value);
-}
-
 static void report(uint8_t dp, uint8_t value)
 {
     link_begin(TCMD_DP_REPORT, DP_SIZE);
-    put_dp(dp, value);
+    link_put_dp(dp, value);
     link_end();
 }
 
@@ -50,9 +45,9 @@ static void report_all(void)
 
     link_begin(TCMD_DP_REPORT, DP_SIZE * (NUM_OUTPUTS + NUM_INPUTS));
     for (i = 0; i < NUM_OUTPUTS; i++)
-        put_dp(DP_OUTPUT_FIRST + i, outputs[i]);
+        link_put_dp(DP_OUTPUT_FIRST + i, outputs[i]);
     for (i = 0; i < NUM_INPUTS; i++)
-        put_dp(DP_INPUT_FIRST + i, inputs[i]);
+        link_put_dp(DP_INPUT_FIRST + i, inputs[i]);
     link_end();
 }
 
