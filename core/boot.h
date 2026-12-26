@@ -22,8 +22,8 @@
 #define RECORD_SIZE         12
 #define RECORD_ADDR         APP_REGION_SIZE
 
-/* A new application is on trial until the module gets through to it: it then
- * writes the mark at CONFIRM_ADDR. Until then the bootloader counts its starts
+/* A new application is on trial until it proves that it works (see app.c): it
+ * then writes the mark at CONFIRM_ADDR. Until then the bootloader counts its starts
  * in the marks that follow, and after BOOT_TRIES of them does not start it
  * again. A mark is written once after the page erase, so no flash has to
  * program a byte twice, and 8 bytes covers flash that programs that many at

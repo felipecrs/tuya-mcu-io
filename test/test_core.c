@@ -28,6 +28,7 @@ static size_t txn;
 static uint8_t flash[FLASH_SIZE];
 static uint8_t gpio[NUM_OUTPUTS], pins[NUM_INPUTS];
 static int jumps, restarts;
+static long reads;
 static uint32_t update_size;
 static long power = -1;             /* flash operations left; -1 = no limit */
 static jmp_buf power_lost;
@@ -43,7 +44,7 @@ void hal_output_write(uint8_t i, uint8_t on) { gpio[i] = on; }
 uint8_t hal_input_read(uint8_t i) { return pins[i]; }
 void hal_restart(uint32_t size) { update_size = size; restarts++; }
 void hal_jump_app(void) { jumps++; }
-uint8_t hal_flash_read(uint32_t a) { CHECK(a < FLASH_SIZE); return flash[a]; }
+uint8_t hal_flash_read(uint32_t a) { CHECK(a < FLASH_SIZE); reads++; return flash[a]; }
 
 void hal_flash_erase(uint32_t a)
 {
@@ -340,7 +341,8 @@ static void test_app_starts_update(void)
     CHECK(restarts == 1 && update_size == 5000 && gpio[0] == 0);
 }
 
-/* A new release restarts until the module gets through, then never again */
+/* A new release restarts until the module gets through. It is trusted once it
+ * still hears the module a while after that. */
 static void test_app_trial(void)
 {
     app_reset();
@@ -358,8 +360,18 @@ static void test_app_trial(void)
     app_init("1.0.0");
     restarts = 0;
     send(app_rx, TCMD_DP_QUERY, "", 0);
+    app_run(3 * CONFIRM_TIMEOUT_MS);        /* heard, so no restart */
+    CHECK(restarts == 0 && flash[CONFIRM_ADDR] == 0xFF);    /* nor trust by time alone */
+
+    app_init("1.0.0");
+    send(app_rx, TCMD_DP_QUERY, "", 0);
+    app_run(CONFIRM_AFTER_MS - 1);
+    heartbeat();                            /* too soon */
+    CHECK(flash[CONFIRM_ADDR] == 0xFF);
+    send(app_rx, TCMD_DP_QUERY, "", 0);     /* asking again doesn't start over */
+    app_run(1);
+    heartbeat();
     CHECK(flash[CONFIRM_ADDR] == 0);
-    app_run(3 * CONFIRM_TIMEOUT_MS);
     app_init("1.0.0");                      /* remembered across a restart */
     app_run(3 * CONFIRM_TIMEOUT_MS);
     CHECK(restarts == 0);
@@ -644,6 +656,9 @@ static void test_boot_trial(void)
     for (i = 0; i < BOOT_TRIES; i++)
         CHECK(starts());
     CHECK(!starts() && !starts());          /* kept out, power cycle after power cycle */
+    reads = 0;
+    boot_run(100000);                       /* and no checking it over again */
+    CHECK(reads == 0);
     send(boot_rx, TCMD_PRODUCT, "", 0);
     CHECK(is(0, TCMD_PRODUCT, product, (uint16_t)strlen(product)));
     send_start(boot_rx, new_img.len);

@@ -28,8 +28,9 @@ static uint32_t on_ms[NUM_OUTPUTS];
 static uint8_t  inputs[NUM_INPUTS];
 static uint8_t  bounce_ms[NUM_INPUTS];
 static uint32_t silence_ms;             /* stops at SILENCE_TIMEOUT_MS */
-static uint8_t  confirmed;              /* the module has got through */
-static uint32_t trial_ms;
+static uint8_t  confirmed;              /* this release is trusted */
+static uint8_t  heard;                  /* the module's datapoint query has come */
+static uint32_t trial_ms;               /* since the start, then since the query */
 
 static void set_output(uint8_t i, uint8_t on)
 {
@@ -121,7 +122,10 @@ static void handle_frame(void)
     case TCMD_DP_QUERY:
         report_all();
         /* the last step of the module's init: it hears us and we hear it */
-        confirm();
+        if (!heard) {
+            heard = 1;
+            trial_ms = 0;
+        }
         break;
     case TCMD_OTA_START:
         start_update();
@@ -140,6 +144,7 @@ void app_init(const char *fw_version)
     link_reset();
     silence_ms = 0;
     confirmed = hal_flash_read(CONFIRM_ADDR) != 0xFF;
+    heard = 0;
     trial_ms = 0;
     for (i = 0; i < NUM_OUTPUTS; i++)
         set_output(i, 0);
@@ -158,6 +163,9 @@ void app_rx(uint8_t b)
     was_silent = silence_ms >= SILENCE_TIMEOUT_MS;
     silence_ms = 0;
     handle_frame();
+    /* still hearing the module a while after its query */
+    if (heard && trial_ms >= CONFIRM_AFTER_MS)
+        confirm();
     /* the failsafe may have changed outputs while nobody listened */
     if (was_silent)
         report_all();
@@ -170,7 +178,7 @@ void app_tick(void)
     link_tick();
 
     /* on trial and the module has not got through: restarting costs a try */
-    if (!confirmed && ++trial_ms == CONFIRM_TIMEOUT_MS)
+    if (!confirmed && ++trial_ms == CONFIRM_TIMEOUT_MS && !heard)
         hal_restart(0);
 
     if (silence_ms < SILENCE_TIMEOUT_MS && ++silence_ms == SILENCE_TIMEOUT_MS) {

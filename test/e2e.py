@@ -192,7 +192,7 @@ async def scenario(program, processes):
     await sim.expect("APP 1.1.0 running", 30)
     await home.wait("MCU firmware", installed("1.1.0"), 70)
     print("  update entity: installed 1.1.0")
-    await sim.expect("APP confirmed", 15)           # on its first start
+    await sim.expect("APP confirmed", 25)           # on its first start
     assert not any("APP restarting" in line for line in sim.lines)
 
     step("back to 1.0.0, then lose power halfway through the update")
@@ -220,7 +220,7 @@ async def scenario(program, processes):
     await sim.expect("APP 1.1.0 running", 40)
     await home.wait("MCU firmware", installed("1.1.0"), 70)
     print("  update entity: installed 1.1.0")
-    await sim.expect("APP confirmed", 15)
+    await sim.expect("APP confirmed", 25)
     assert not any("APP restarting" in line for line in sim.lines)
     home.switch("Output 1", True)
     await sim.expect("output 1 on", 20)
@@ -228,7 +228,7 @@ async def scenario(program, processes):
     step("a release that never hears the module: the bootloader takes over by itself")
     await sim.kill()
     sim = processes["sim"] = await mcu("--install", old, "--deaf", "1.1.0")
-    await sim.expect("APP confirmed", 20)           # tuya: notices the swap at its next heartbeat
+    await sim.expect("APP confirmed", 40)           # tuya: notices the swap at its next heartbeat
     await home.wait("MCU firmware", installed("1.0.0"), 40)
     await home.wait("Output 1", is_off, 20)         # tuya: has read its datapoints too
     mark = home.mark("MCU firmware")

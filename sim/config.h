@@ -18,10 +18,13 @@
 
 #define DEBOUNCE_MS         20
 
-/* A new release restarts if the module has not got through to it by then, and
- * after a few such starts the bootloader keeps it out. Longer than the
- * module's 15 s heartbeat; a real device can allow more. */
+/* A new release restarts if the module has not got through to it within
+ * CONFIRM_TIMEOUT_MS, longer than the module's 15 s heartbeat, and after a few
+ * such starts the bootloader keeps it out. Once through, it is trusted if it
+ * still hears the module CONFIRM_AFTER_MS later. A real device can allow more
+ * for both, say a minute. */
 #define CONFIRM_TIMEOUT_MS  20000
+#define CONFIRM_AFTER_MS    3000
 
 /* Flash for the image; the next page holds the validity record */
 #define APP_REGION_SIZE     16384

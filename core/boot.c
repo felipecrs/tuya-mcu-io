@@ -71,8 +71,10 @@ static void launch(void)
     if (hal_flash_read(CONFIRM_ADDR) == 0xFF) {     /* still on trial */
         while (i < BOOT_TRIES && hal_flash_read(TRY_ADDR + i * MARK_SIZE) != 0xFF)
             i++;
-        if (i == BOOT_TRIES)
-            return;                                 /* stay in the bootloader */
+        if (i == BOOT_TRIES) {
+            state = ST_RESCUE;                      /* stay in the bootloader */
+            return;
+        }
         hal_flash_write(TRY_ADDR + i * MARK_SIZE, mark, MARK_SIZE);
     }
     hal_jump_app();

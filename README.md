@@ -9,7 +9,7 @@ So far only the chip-independent part exists, running on a PC against a simulate
 - Outputs and inputs are boolean datapoints of [Tuya's serial protocol](https://developer.tuya.com/en/docs/iot/tuya-cloud-universal-serial-port-access-protocol?id=K9hhi0xxtn9cb) (output n is DP n, input n is DP 100+n), so ESPHome's [`tuya`](https://esphome.io/components/tuya/) switches and binary sensors work unchanged.
 - Failsafes: a maximum on-time per output, and a set state per output when the module goes silent. Both are fixed at build time, like the pin map.
 - Updates: the bootloader takes Tuya's `0x0A`/`0x0B` upgrade commands and marks the application valid only after its CRC matches. An update cut off after its first data leaves the MCU in the bootloader, which reports every output off and waits for a retry. Cut off earlier, the old application runs again. ESPHome sends the image with the [`tuya_mcu_dfu`](https://github.com/JesseMcL/esphome_tuya_mcu_dfu) update entity.
-- Recovery: a new release is on trial until the module's datapoint query reaches it, which takes both serial directions working. Without it the application restarts after `CONFIRM_TIMEOUT_MS`, and after three starts the bootloader keeps it out and waits for an update. A release that is deaf, mute or crash-looping under the watchdog can be replaced without a programmer.
+- Recovery: a new release is on trial until it proves itself. The module's datapoint query has to reach it, which takes both serial directions working, and it has to be still hearing the module `CONFIRM_AFTER_MS` later. Without the query the application restarts after `CONFIRM_TIMEOUT_MS`. Each start of a release on trial counts, and after three the bootloader keeps it out and waits for an update. So a release that is deaf or mute, or that hangs or crashes under the watchdog during its trial, can be replaced without a programmer.
 
 ## Run the test
 
@@ -30,7 +30,7 @@ The update entity needs ESPHome 2026.12 or newer, and `test.sh` uses 2026.12.2. 
 A port provides a `config.h` (see `sim/config.h`, with at least one output and one input) and the functions in `core/hal.h`, which also says how to call the core. The application is `app.c` + `link.c`, the bootloader `boot.c` + `link.c`. The port also has to:
 
 - run the bootloader after every reset, so the starts of a release on trial are counted
-- enable the watchdog; without it, getting rid of a release that hangs takes a few power cycles
+- enable the watchdog; without it, getting rid of a release that hangs during its trial takes a few power cycles
 - leave the outputs off while the chip is in reset and in the bootloader
 - report the same version to `app_init()` as `tools/mkimage.py` writes in the image footer
 
@@ -39,7 +39,7 @@ The core compiles with GCC, with [SDCC](https://sdcc.sourceforge.net/) for [8051
 ## Known limits
 
 - After an update is cut off, ESPHome keeps showing the old version until it restarts, although the MCU is in its bootloader. Install still works.
-- A release that gets the datapoint query is trusted from then on. If it later breaks its handling of `0x0A`, replacing it takes a programmer.
+- A release that passes its trial is trusted from then on. If it hangs later, or works except that it ignores `0x0A`, replacing it takes a programmer.
 - A release that the module never gets through to, for example because ESPHome isn't running yet, ends up in the bootloader after three timeouts with every output off. Install it again once the module is there.
 - While the MCU is in its bootloader every output is off, including one whose safe state is on.
 - An image built for another target replaces the application before the bootloader rejects it. `chip_family` in the ESPHome config makes ESPHome refuse the wrong manifest first.
