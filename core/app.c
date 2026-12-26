@@ -12,8 +12,12 @@
 #error "needs at least one output, one input, and DEBOUNCE_MS up to 255"
 #endif
 
-static const uint32_t max_on_ms[NUM_OUTPUTS] = OUTPUT_MAX_ON_MS;
-static const uint8_t safe_state[NUM_OUTPUTS] = OUTPUT_SAFE_STATE;
+static const uint32_t max_on_ms[] = OUTPUT_MAX_ON_MS;
+static const uint8_t safe_state[] = OUTPUT_SAFE_STATE;
+/* A short list would be filled with zeros, leaving an output without a limit:
+ * these stop the build unless both have NUM_OUTPUTS entries */
+typedef char max_on_is_complete[sizeof max_on_ms / sizeof *max_on_ms == NUM_OUTPUTS ? 1 : -1];
+typedef char safe_state_is_complete[sizeof safe_state == NUM_OUTPUTS ? 1 : -1];
 
 static const char *version;
 static uint8_t  outputs[NUM_OUTPUTS];

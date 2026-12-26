@@ -187,12 +187,17 @@ static void test_handshake(void)
 
 static void test_outputs_and_inputs(void)
 {
+    static const uint8_t both_on[] = {1, DPT_BOOL, 0, 1, 1, 2, DPT_BOOL, 0, 1, 1};
+
     app_reset();
+    send(app_rx, TCMD_DP_DELIVER, both_on, sizeof both_on);     /* two in one frame */
+    CHECK(gpio[0] == 1 && gpio[1] == 1);
+    set_dp(2, 0);
     set_dp(1, 1);
     CHECK(gpio[0] == 1 && dp_report(1, 1));
     set_dp(1, 0);
     CHECK(gpio[0] == 0 && dp_report(1, 0));
-    set_dp(50, 1);                          /* unknown: still answered */
+    set_dp(NUM_OUTPUTS + 1, 1);             /* unknown: still answered */
     CHECK(frame(0, TCMD_DP_REPORT, NULL));
 
     txn = 0;
@@ -296,6 +301,17 @@ static void test_bad_input(void)
     send(app_rx, TCMD_DP_DELIVER, big, sizeof big);     /* too long to keep */
     CHECK(txn == 0 && gpio[0] == 0);
     heartbeat();
+    CHECK(frame(0, TCMD_HEARTBEAT, NULL));
+
+    app_rx(0x55);                           /* a stray 55 before a frame */
+    heartbeat();
+    CHECK(frame(0, TCMD_HEARTBEAT, NULL));
+
+    txn = 0;                                /* slow, but never a long pause */
+    for (i = 0; i < 7; i++) {
+        app_rx("\x55\xAA\x00\x00\x00\x00\xFF"[i]);
+        app_run(150);
+    }
     CHECK(frame(0, TCMD_HEARTBEAT, NULL));
 }
 
@@ -449,10 +465,13 @@ static void test_boot_update(void)
     boot_init(new_img.len);                 /* handed over by the app */
     CHECK(is(0, TCMD_OTA_START, "\x00", 1) && boot_app_valid());
     CHECK(packet(&new_img, 0, 256) && !boot_app_valid());
+    send(boot_rx, TCMD_OTA_DATA, "\x00\x00", 2);      /* too short to hold an offset */
+    CHECK(txn == 0);
     CHECK(packet(&new_img, 0, 256));        /* sent again: acknowledged */
     CHECK(!packet(&new_img, 512, 256));     /* a gap: ignored */
     CHECK(!packet(&new_img, new_img.len, 0));   /* too early to end */
     packets(&new_img, 256, new_img.len);
+    CHECK(!packet(&new_img, 0, 0));         /* no data, but not at the end */
     CHECK(!boot_app_valid() && jumps == 0); /* only the end frame marks it */
     CHECK(packet(&new_img, new_img.len, 0));
     CHECK(jumps == 1 && boot_app_valid() && flash_holds(&new_img));
@@ -509,6 +528,10 @@ static void test_boot_wait_timeout(void)
     send_start(boot_rx, new_img.len);       /* asked again: wait again */
     boot_run(14999);
     CHECK(jumps == 0);
+
+    boot_init(APP_REGION_SIZE + 1);         /* a size it refuses: back to the app */
+    boot_run(15000);
+    CHECK(jumps == 1);
 }
 
 static void test_boot_bad_requests(void)
@@ -526,6 +549,9 @@ static void test_boot_bad_requests(void)
     CHECK(!packet(&new_img, 0, 256));       /* more than announced */
     for (i = 0; i < FLASH_SIZE; i++)
         CHECK(flash[i] == 0xFF);
+    jumps = 0;
+    boot_run(20000);                        /* no data: nothing to go back to */
+    CHECK(jumps == 0);
 }
 
 /* A record with an impossible length must not be followed */
@@ -558,10 +584,24 @@ static void test_boot_flash_fault(void)
     CHECK(transfer(&new_img) && jumps == 1 && boot_app_valid());
 }
 
+/* Packets that straddle a flash page, as on chips with pages under 256 bytes */
+static void test_boot_uneven_packets(void)
+{
+    uint32_t off, n;
+
+    install(&old_img);
+    boot_init(new_img.len);
+    for (off = 0; off < new_img.len; off += n) {
+        n = new_img.len - off < 200 ? new_img.len - off : 200;
+        CHECK(packet(&new_img, off, n));
+    }
+    CHECK(packet(&new_img, new_img.len, 0) && flash_holds(&new_img));
+}
+
 /* Lose power at every single flash operation of an update */
 static void test_boot_power_cut(void)
 {
-    volatile long cut, kept_old = 0, rescued = 0;
+    volatile long cut, rescued = 0;
     volatile int done = 0;
 
     for (cut = 0; !done; cut++) {
@@ -578,15 +618,13 @@ static void test_boot_power_cut(void)
         boot_init(0);
         if (jumps) {                        /* only ever a whole image */
             CHECK(flash_holds(&old_img) || flash_holds(&new_img));
-            kept_old += flash_holds(&old_img);
         } else {
             CHECK(!boot_app_valid());
             CHECK(transfer(&new_img) && jumps == 1 && flash_holds(&new_img));
             rescued++;
         }
     }
-    printf("power cut at %ld points: old app kept %ld, bootloader kept and retry ok %ld\n",
-           cut, kept_old, rescued);
+    printf("power cut at %ld points: bootloader kept and retry ok %ld\n", cut, rescued);
     CHECK(rescued > (long)new_img.len);
 }
 
@@ -608,6 +646,7 @@ int main(void)
     test_boot_bad_requests();
     test_boot_bad_record();
     test_boot_flash_fault();
+    test_boot_uneven_packets();
     test_boot_power_cut();
     printf("core tests passed\n");
     return 0;

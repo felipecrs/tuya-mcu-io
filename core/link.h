@@ -4,11 +4,8 @@
 
 #include <stdint.h>
 
-/* Largest payload that is kept. An application can be built with 32
- * (-DLINK_RX_MAX=32); the bootloader needs a whole data packet. */
-#ifndef LINK_RX_MAX
+/* Largest payload that is kept: a data packet, 4-byte offset + 256 bytes */
 #define LINK_RX_MAX 260
-#endif
 
 extern uint8_t  link_cmd;
 extern uint16_t link_len;

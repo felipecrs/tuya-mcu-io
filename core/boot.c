@@ -7,8 +7,8 @@
 #define PACKET_SIZE_CODE    0x00    /* 0x0A reply: 256-byte data packets */
 #define WAIT_TIMEOUT_MS     15000   /* the app asked for an update, none came */
 
-#if LINK_RX_MAX < 4 + 256
-#error "the bootloader needs a whole data packet: LINK_RX_MAX of 260 or more"
+#if APP_REGION_SIZE % FLASH_PAGE_SIZE
+#error "APP_REGION_SIZE must end on a page: the record page starts there"
 #endif
 
 enum {

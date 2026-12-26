@@ -7,8 +7,8 @@
 #include "tuya.h"
 
 /* Longest pause inside a frame. Longer than a slow ESPHome loop pass between
- * two chunks of a frame, shorter than the 1 s the module waits for a reply,
- * so a cut off frame is forgotten before it is sent again. */
+ * two chunks of a frame, shorter than the 300 ms tuya: waits for a reply, so
+ * a cut off frame is forgotten before it is sent again. */
 #define GAP_MS  200
 /* The module sends nothing longer (4-byte offset + 1024 bytes): a bigger
  * length is a corrupted header, so look for the next frame at once. */

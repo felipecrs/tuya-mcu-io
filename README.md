@@ -8,7 +8,7 @@ So far only the chip-independent part exists, running on a PC against a simulate
 
 - Outputs and inputs are boolean datapoints of [Tuya's serial protocol](https://developer.tuya.com/en/docs/iot/tuya-cloud-universal-serial-port-access-protocol?id=K9hhi0xxtn9cb) (output n is DP n, input n is DP 100+n), so ESPHome's [`tuya`](https://esphome.io/components/tuya/) switches and binary sensors work unchanged.
 - Failsafes: a maximum on-time per output, and a set state per output when the module goes silent. Both are fixed at build time, like the pin map.
-- Updates: the bootloader takes Tuya's `0x0A`/`0x0B` upgrade commands and marks the application valid only after its CRC matches. An interrupted update leaves the MCU in the bootloader, which reports every output off and waits for a retry. ESPHome sends the image with the [`tuya_mcu_dfu`](https://github.com/JesseMcL/esphome_tuya_mcu_dfu) update entity.
+- Updates: the bootloader takes Tuya's `0x0A`/`0x0B` upgrade commands and marks the application valid only after its CRC matches. An update cut off after its first data leaves the MCU in the bootloader, which reports every output off and waits for a retry. Cut off earlier, the old application runs again. ESPHome sends the image with the [`tuya_mcu_dfu`](https://github.com/JesseMcL/esphome_tuya_mcu_dfu) update entity.
 
 ## Run the test
 
@@ -32,7 +32,7 @@ A port provides a `config.h` (see `sim/config.h`, with at least one output and o
 - leave the outputs off while the chip is in reset and in the bootloader
 - report the same version to `app_init()` as `tools/mkimage.py` writes in the image footer
 
-The core compiles with GCC, with [SDCC](https://sdcc.sourceforge.net/) for [8051](https://en.wikipedia.org/wiki/Intel_MCS-51) (large memory model) and [STM8](https://en.wikipedia.org/wiki/STM8), and for [Cortex-M0](https://en.wikipedia.org/wiki/ARM_Cortex-M). It has not run on any of those chips. With an empty HAL, the 8051 bootloader takes 3.8 KB of flash.
+The core compiles with GCC, with [SDCC](https://sdcc.sourceforge.net/) for [8051](https://en.wikipedia.org/wiki/Intel_MCS-51) (large memory model) and [STM8](https://en.wikipedia.org/wiki/STM8), and for [Cortex-M0](https://en.wikipedia.org/wiki/ARM_Cortex-M). It has not run on any of those chips. With an empty HAL, the 8051 bootloader takes 3.5 KB of flash.
 
 ## Known limits
 
