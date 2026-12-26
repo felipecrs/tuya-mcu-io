@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The one command: core tests, then ESPHome (host platform) against the
-# simulated MCU. Linux, on Windows: wsl ./test.sh
+# simulated MCU. On Linux: ./test.sh. On Windows, a login shell so that uv is
+# found: wsl --exec bash -lc ./test.sh
 # Needs gcc, socat, uv and the OpenSSL headers (libssl-dev).
 set -euo pipefail
 cd "$(dirname "$0")"
