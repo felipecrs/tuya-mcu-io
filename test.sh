@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# The one command: core tests, then ESPHome (host platform) against the
+# simulated MCU. Linux, on Windows: wsl ./test.sh
+# Needs gcc, socat, uv and the OpenSSL headers (libssl-dev).
+set -euo pipefail
+cd "$(dirname "$0")"
+
+# TODO: unpin once https://github.com/JesseMcL/esphome_tuya_mcu_dfu builds with
+# ESPHome 2026.12, broken by https://github.com/esphome/esphome/pull/22291
+ESPHOME=esphome==${ESPHOME_VERSION:-2026.11.3}
+# ESPHome's build tree, on the Linux filesystem: far faster than /mnt/...
+export ESPHOME_DATA_DIR=${ESPHOME_DATA_DIR:-$HOME/.cache/tuya-mcu-io}
+CFLAGS="-std=c99 -Wall -Wextra -Werror -pedantic -O2 -Icore -Isim"
+
+echo "== core tests"
+mkdir -p build
+gcc $CFLAGS test/test_core.c core/*.c -o build/test_core
+build/test_core
+
+echo "== build the simulated MCU, its images and ESPHome ($ESPHOME)"
+gcc $CFLAGS -D_DEFAULT_SOURCE sim/sim.c core/*.c -o build/mcu_sim
+python3 tools/mkimage.py sim/config.h 1.0.0 build/app-1.0.0.bin
+python3 tools/mkimage.py sim/config.h 1.1.0 build/app-1.1.0.bin --manifest build/manifest.json
+uvx --from "$ESPHOME" esphome compile esphome/host.yaml > build/compile.log 2>&1 ||
+  { tail -30 build/compile.log; exit 1; }
+
+uv run -q --no-project --with "$ESPHOME" python test/e2e.py \
+  "$ESPHOME_DATA_DIR/build/tuya-mcu-io-host/.pioenvs/tuya-mcu-io-host/program"

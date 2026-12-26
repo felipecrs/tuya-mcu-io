@@ -1,0 +1,48 @@
+# ESPHome on the PC (host platform), talking to the simulated MCU. test.sh
+# builds and runs both. On a real device only the `uart:` pins differ.
+substitutions:
+  name: tuya-mcu-io-host
+  uart_port: /tmp/tuya-mcu-io-esp
+  mcu_manifest: ../build/manifest.json
+
+esphome:
+  name: ${name}
+
+host:
+
+external_components:
+  # Pinned. It does not compile with ESPHome 2026.12, see the TODO in test.sh.
+  - source: github://JesseMcL/esphome_tuya_mcu_dfu@57facad14d2d1eddc5ff076d60ba0231a6d368ae
+    components: [tuya_mcu_dfu]
+
+logger:
+  level: DEBUG
+
+api:
+
+uart:
+  id: mcu_uart
+  port: ${uart_port}
+  baud_rate: 115200
+
+tuya:
+  uart_id: mcu_uart
+
+switch:
+  - platform: tuya
+    name: Output 1
+    switch_datapoint: 1
+  - platform: tuya
+    name: Output 2
+    switch_datapoint: 2
+
+binary_sensor:
+  - platform: tuya
+    name: Input 1
+    sensor_datapoint: 101
+
+update:
+  - platform: tuya_mcu_dfu
+    name: MCU firmware
+    uart_id: mcu_uart
+    source: ${mcu_manifest}

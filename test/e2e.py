@@ -1,0 +1,258 @@
+#!/usr/bin/env python3
+"""ESPHome (host platform) <-> pty <-> simulated MCU, driven over the native
+API as Home Assistant drives it. Run by test.sh.
+
+  e2e.py ESPHOME_PROGRAM
+"""
+import asyncio
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from aioesphomeapi import APIClient, UpdateCommand
+
+BUILD = Path(__file__).resolve().parent.parent / "build"
+ESP_TTY = "/tmp/tuya-mcu-io-esp"    # uart_port in esphome/host.yaml
+MCU_TTY = "/tmp/tuya-mcu-io-mcu"
+FLASH = BUILD / "flash.bin"
+
+
+class Process:
+    """A child process whose output lines can be awaited"""
+
+    def __init__(self, tag, show):
+        self.tag, self.show = tag, show
+        self.lines, self.seen = [], 0
+        self.new = asyncio.Event()
+
+    async def start(self, *args, log=None):
+        self.proc = await asyncio.create_subprocess_exec(
+            *args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.log = open(log, "w") if log else None
+        self.reader = asyncio.create_task(self._read())
+        return self
+
+    async def _read(self):
+        async for raw in self.proc.stdout:
+            line = re.sub(r"\x1b\[[0-9;]*m", "", raw.decode(errors="replace")).rstrip()
+            self.lines.append(line)
+            if self.log:
+                print(line, file=self.log, flush=True)
+            if re.search(self.show, line):
+                print(f"  {self.tag} | {line}", flush=True)
+            self.new.set()
+
+    async def expect(self, pattern, timeout=10):
+        """Wait for a line matching pattern, after the last one expected"""
+        async with asyncio.timeout(timeout):
+            while True:
+                while self.seen < len(self.lines):
+                    self.seen += 1
+                    if re.search(pattern, self.lines[self.seen - 1]):
+                        return
+                self.new.clear()
+                await self.new.wait()
+
+    def send(self, line):
+        self.proc.stdin.write(f"{line}\n".encode())
+
+    async def kill(self):
+        if self.proc.returncode is None:
+            self.proc.kill()
+        await self.proc.wait()
+        await self.reader
+
+
+class Home:
+    """What Home Assistant sees"""
+
+    def __init__(self):
+        self.client = APIClient("127.0.0.1", 6053)
+        self.history = {}           # key -> states, oldest first
+        self.new = asyncio.Event()
+
+    async def connect(self):
+        async with asyncio.timeout(20):
+            while True:
+                try:
+                    await self.client.connect(login=True, log_errors=False)
+                    break
+                except Exception:   # not listening yet
+                    await asyncio.sleep(0.2)
+        entities, _ = await self.client.list_entities_services()
+        self.keys = {e.name: e.key for e in entities}
+        self.client.subscribe_states(self._on_state)
+
+    def _on_state(self, state):
+        self.history.setdefault(state.key, []).append(state)
+        self.new.set()
+
+    def mark(self, name):
+        return len(self.history.get(self.keys[name], []))
+
+    async def wait(self, name, wanted, timeout=10, since=None):
+        """The current state, or with `since` any state after that mark, is wanted"""
+        key = self.keys[name]
+        async with asyncio.timeout(timeout):
+            while True:
+                states = self.history.get(key, [])
+                for state in states[-1:] if since is None else states[since:]:
+                    if wanted(state):
+                        return state
+                self.new.clear()
+                await self.new.wait()
+
+    def switch(self, name, on):
+        self.client.switch_command(self.keys[name], on)
+
+    def install(self):
+        self.client.update_command(self.keys["MCU firmware"], UpdateCommand.INSTALL)
+
+
+def is_on(state):
+    return state.state
+
+
+def is_off(state):
+    return not state.state
+
+
+def installed(version):
+    return lambda s: s.current_version == version and not s.in_progress
+
+
+def step(text):
+    print(f"\n== {text}", flush=True)
+
+
+async def mcu(*args):
+    return await Process("mcu", r".").start(str(BUILD / "mcu_sim"), MCU_TTY, str(FLASH), *args)
+
+
+async def scenario(program, processes):
+    home = Home()
+    old = str(BUILD / "app-1.0.0.bin")
+
+    step("MCU flashed with 1.0.0, ESPHome connects")
+    FLASH.unlink(missing_ok=True)
+    sim = processes["sim"] = await mcu("--install", old)
+    await sim.expect("APP 1.0.0 running")
+    esp = processes["esp"] = await Process("esp", r"\[[IWE]\]\[tuya_mcu_dfu|MCU restarted").start(
+        program, log=BUILD / "esphome.log")
+    await home.connect()
+    state = await home.wait("MCU firmware", installed("1.0.0"), 30)
+    print(f"  update entity: installed {state.current_version}, latest {state.latest_version}")
+    assert state.latest_version == "1.1.0"
+
+    step("switch output 1 on, then off")
+    home.switch("Output 1", True)
+    await sim.expect("output 1 on")
+    await home.wait("Output 1", is_on)
+    home.switch("Output 1", False)
+    await sim.expect("output 1 off")
+    await home.wait("Output 1", is_off)
+
+    step("input 1 changes on the MCU")
+    sim.send("in 1 1")
+    await home.wait("Input 1", is_on)
+    print("  binary sensor: on")
+    sim.send("in 1 0")
+    await home.wait("Input 1", is_off)
+    print("  binary sensor: off")
+
+    step("output 2 has a maximum on-time of 3 s")
+    mark = home.mark("Output 2")
+    home.switch("Output 2", True)
+    await sim.expect("output 2 on")
+    start = time.monotonic()
+    await sim.expect("output 2 off", 6)
+    elapsed = time.monotonic() - start
+    await home.wait("Output 2", is_on, since=mark)
+    await home.wait("Output 2", is_off)
+    print(f"  off by itself after {elapsed:.1f} s, and the switch shows off")
+    assert 2.5 < elapsed < 4
+
+    step("the MCU restarts on its own, as after a watchdog reset")
+    home.switch("Output 1", True)
+    await sim.expect("output 1 on")
+    await home.wait("Output 1", is_on)
+    await sim.kill()
+    sim = processes["sim"] = await mcu()                # same flash
+    await sim.expect("APP 1.0.0 running")
+    # tuya: notices at its next heartbeat and asks for the datapoints again
+    await home.wait("Output 1", is_off, 20)
+    print("  the switch shows off again")
+
+    step("install 1.1.0 from the update entity")
+    home.install()
+    await sim.expect("BOOT update requested")
+    await sim.expect("APP 1.1.0 running", 30)
+    await home.wait("MCU firmware", installed("1.1.0"), 70)
+    print("  update entity: installed 1.1.0")
+
+    step("back to 1.0.0, then lose power halfway through the update")
+    await sim.kill()
+    sim = processes["sim"] = await mcu("--install", old, "--cut-after", "2500")
+    # tuya: notices the restart at its next heartbeat, within 15 s
+    await home.wait("MCU firmware", installed("1.0.0"), 40)
+    mark = home.mark("MCU firmware")
+    home.install()
+    await sim.expect("POWER CUT", 20)
+    assert await sim.proc.wait() == 3
+    sim = processes["sim"] = await mcu()                # same flash
+    await sim.expect("BOOT no valid app")
+    await home.wait("MCU firmware", lambda s: s.in_progress, since=mark)
+    await home.wait("MCU firmware", lambda s: not s.in_progress, 60)
+    assert not any(line.startswith("APP ") for line in sim.lines)
+    print("  update failed; the MCU is still in its bootloader")
+
+    step("press install again")
+    home.install()
+    await sim.expect("APP 1.1.0 running", 40)
+    await home.wait("MCU firmware", installed("1.1.0"), 70)
+    print("  update entity: installed 1.1.0")
+    home.switch("Output 1", True)
+    await sim.expect("output 1 on", 20)
+
+    step("ESPHome dies with output 1 on")
+    await esp.kill()
+    start = time.monotonic()
+    await sim.expect("output 1 off", 45)
+    elapsed = time.monotonic() - start
+    # 35 s after the last frame, which was at most one heartbeat (15 s) earlier
+    print(f"  safe state after {elapsed:.0f} s")
+    assert 18 < elapsed < 40
+
+
+async def main(program):
+    links = [Path(ESP_TTY), Path(MCU_TTY)]
+    for link in links:
+        link.unlink(missing_ok=True)
+    socat = subprocess.Popen(["socat", *(f"pty,raw,echo=0,link={link}" for link in links)])
+    held, processes = [], {}
+    try:
+        while not all(link.exists() for link in links):
+            await asyncio.sleep(0.05)
+        # hold both ends open: socat quits when one closes, and both sides restart
+        held = [os.open(link, os.O_RDWR | os.O_NOCTTY) for link in links]
+        await scenario(program, processes)
+        print("\nPASS")
+    except BaseException:
+        for name, process in processes.items():
+            print(f"\n--- last output of {name}")
+            print("\n".join(process.lines[-40:]))
+        print("\nFAIL")
+        raise
+    finally:
+        for process in processes.values():
+            await process.kill()
+        for fd in held:
+            os.close(fd)
+        socat.kill()
+
+
+if __name__ == "__main__":
+    asyncio.run(main(sys.argv[1]))

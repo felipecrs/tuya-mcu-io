@@ -1,0 +1,178 @@
+/* Derived from https://github.com/JesseMcL/GL-C-301W_ESPHome (MIT), see LICENSE. */
+#include "app.h"
+#include "boot.h"
+#include "config.h"
+#include "hal.h"
+#include "link.h"
+#include "tuya.h"
+
+static const uint32_t max_on_ms[NUM_OUTPUTS] = OUTPUT_MAX_ON_MS;
+static const uint8_t safe_state[NUM_OUTPUTS] = OUTPUT_SAFE_STATE;
+
+static const char *version;
+static uint8_t  outputs[NUM_OUTPUTS];
+static uint32_t on_ms[NUM_OUTPUTS];
+static uint8_t  inputs[NUM_INPUTS];
+static uint8_t  bounce_ms[NUM_INPUTS];
+static uint32_t silence_ms;             /* stops at SILENCE_TIMEOUT_MS */
+
+static void set_output(uint8_t i, uint8_t on)
+{
+    /* a repeated "on" does not extend the maximum on-time */
+    if (on && !outputs[i])
+        on_ms[i] = 0;
+    outputs[i] = on;
+    hal_output_write(i, on);
+}
+
+/* ---- datapoint reports ----------------------------------------------- */
+#define DP_SIZE 5
+
+static void put_dp(uint8_t dp, uint8_t value)
+{
+    link_put(dp);
+    link_put(DPT_BOOL);
+    link_put(0);
+    link_put(1);
+    link_put(value);
+}
+
+static void report(uint8_t dp, uint8_t value)
+{
+    link_begin(TCMD_DP_REPORT, DP_SIZE);
+    put_dp(dp, value);
+    link_end();
+}
+
+static void report_all(void)
+{
+    uint8_t i;
+
+    link_begin(TCMD_DP_REPORT, DP_SIZE * (NUM_OUTPUTS + NUM_INPUTS));
+    for (i = 0; i < NUM_OUTPUTS; i++)
+        put_dp(DP_OUTPUT_FIRST + i, outputs[i]);
+    for (i = 0; i < NUM_INPUTS; i++)
+        put_dp(DP_INPUT_FIRST + i, inputs[i]);
+    link_end();
+}
+
+/* ---- commands from the module ---------------------------------------- */
+static void deliver(void)
+{
+    uint16_t pos = 0, len;
+    uint8_t i, handled = 0;
+
+    while (pos + 4 <= link_len) {
+        len = ((uint16_t)link_data[pos + 2] << 8) | link_data[pos + 3];
+        if (len > link_len - pos - 4)
+            break;
+        i = (uint8_t)(link_data[pos] - DP_OUTPUT_FIRST);
+        if (i < NUM_OUTPUTS && link_data[pos + 1] == DPT_BOOL && len == 1) {
+            set_output(i, link_data[pos + 4] != 0);
+            report(DP_OUTPUT_FIRST + i, outputs[i]);
+            handled = 1;
+        }
+        pos += 4 + len;
+    }
+    /* the module waits for a report after every 0x06 */
+    if (!handled)
+        report_all();
+}
+
+static void start_update(void)
+{
+    uint32_t size;
+    uint8_t i;
+
+    if (link_len < 4)
+        return;
+    size = ((uint32_t)link_data[0] << 24) | ((uint32_t)link_data[1] << 16) |
+           ((uint32_t)link_data[2] << 8) | link_data[3];
+    /* don't leave the application for an image the bootloader would refuse */
+    if (size <= FOOTER_SIZE || size > APP_REGION_SIZE)
+        return;
+    for (i = 0; i < NUM_OUTPUTS; i++)
+        set_output(i, 0);
+    hal_start_update(size);             /* the bootloader sends the reply */
+}
+
+static void handle_frame(void)
+{
+    if (link_handshake(version))
+        return;
+    switch (link_cmd) {
+    case TCMD_DP_DELIVER:
+        deliver();
+        break;
+    case TCMD_DP_QUERY:
+        report_all();
+        break;
+    case TCMD_OTA_START:
+        start_update();
+        break;
+    default:
+        break;
+    }
+}
+
+/* ---- entry points ---------------------------------------------------- */
+void app_init(const char *fw_version)
+{
+    uint8_t i;
+
+    version = fw_version;
+    link_reset();
+    silence_ms = 0;
+    for (i = 0; i < NUM_OUTPUTS; i++)
+        set_output(i, 0);
+    for (i = 0; i < NUM_INPUTS; i++) {
+        inputs[i] = hal_input_read(i);
+        bounce_ms[i] = 0;
+    }
+}
+
+void app_rx(uint8_t b)
+{
+    uint8_t was_silent;
+
+    if (!link_rx(b))
+        return;
+    was_silent = silence_ms >= SILENCE_TIMEOUT_MS;
+    silence_ms = 0;
+    handle_frame();
+    /* the failsafe may have changed outputs while nobody listened */
+    if (was_silent)
+        report_all();
+}
+
+void app_tick(void)
+{
+    uint8_t i, raw;
+
+    link_tick();
+
+    if (silence_ms < SILENCE_TIMEOUT_MS && ++silence_ms == SILENCE_TIMEOUT_MS) {
+        for (i = 0; i < NUM_OUTPUTS; i++) {
+            set_output(i, safe_state[i]);
+            report(DP_OUTPUT_FIRST + i, outputs[i]);
+        }
+    }
+
+    for (i = 0; i < NUM_OUTPUTS; i++) {
+        if (outputs[i] && max_on_ms[i] && ++on_ms[i] >= max_on_ms[i]) {
+            set_output(i, 0);
+            report(DP_OUTPUT_FIRST + i, 0);
+        }
+    }
+
+    for (i = 0; i < NUM_INPUTS; i++) {
+        raw = hal_input_read(i);
+        if (raw == inputs[i]) {
+            bounce_ms[i] = 0;
+        } else if (++bounce_ms[i] >= DEBOUNCE_MS) {
+            inputs[i] = raw;
+            bounce_ms[i] = 0;
+            report(DP_INPUT_FIRST + i, raw);
+        }
+    }
+}

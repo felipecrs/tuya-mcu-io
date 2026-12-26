@@ -1,0 +1,44 @@
+# Tuya MCU I/O firmware
+
+Many [Tuya](https://developer.tuya.com/) devices keep their logic in a second chip, the MCU, which the Wi-Fi module only talks to over serial. With [ESPHome](https://esphome.io/) on the module you get whatever that MCU chooses to expose. This firmware reduces the MCU to inputs, outputs and failsafes, so every behaviour is written in ESPHome and MCU updates go over the air.
+
+So far only the chip-independent part exists, running on a PC against a simulated MCU. There is no chip port, and nothing has run on a device.
+
+## What the MCU does
+
+- Outputs and inputs are boolean datapoints of [Tuya's serial protocol](https://developer.tuya.com/en/docs/iot/tuya-cloud-universal-serial-port-access-protocol?id=K9hhi0xxtn9cb) (output n is DP n, input n is DP 100+n), so ESPHome's [`tuya`](https://esphome.io/components/tuya/) switches and binary sensors work unchanged.
+- Failsafes: a maximum on-time per output, and a set state per output when the module goes silent. Both are fixed at build time, like the pin map.
+- Updates: the bootloader takes Tuya's `0x0A`/`0x0B` upgrade commands and marks the application valid only after its CRC matches. An interrupted update leaves the MCU in the bootloader, waiting for a retry. ESPHome sends the image with the [`tuya_mcu_dfu`](https://github.com/JesseMcL/esphome_tuya_mcu_dfu) update entity.
+
+## Run the test
+
+Needs Linux (on Windows, WSL) with [GCC](https://gcc.gnu.org/), [socat](http://www.dest-unreach.org/socat/), [uv](https://docs.astral.sh/uv/) and the OpenSSL headers (`libssl-dev`).
+
+```sh
+./test.sh
+```
+
+It tests the core in C, then builds ESPHome for its [`host` platform](https://esphome.io/components/host/), which talks to the simulated MCU over a pseudo-terminal. The test drives ESPHome over its native API, as [Home Assistant](https://www.home-assistant.io/) would: it switches outputs, reads an input change, lets the failsafes act, installs an update, then cuts power halfway through another one and installs it again.
+
+## ESPHome version
+
+The update entity needs an ESPHome older than 2026.12. `tuya_mcu_dfu` no longer compiles since [esphome#22291](https://github.com/esphome/esphome/pull/22291) moved part of the `tuya` component to a subclass. Switches, binary sensors and failsafes also pass on 2026.12.2, tried without the update entity. `test.sh` uses 2026.11.3.
+
+## Porting to a chip
+
+A port provides a `config.h` (see `sim/config.h`) and the functions in `core/hal.h`. The application is `app.c` + `link.c`, the bootloader `boot.c` + `link.c`. The port also has to:
+
+- enable the watchdog
+- leave the outputs off while the chip is in reset and in the bootloader
+- report the same version to `app_init()` as `tools/mkimage.py` writes in the image footer
+
+The core compiles with GCC, with [SDCC](https://sdcc.sourceforge.net/) for [8051](https://en.wikipedia.org/wiki/Intel_MCS-51) and [STM8](https://en.wikipedia.org/wiki/STM8), and for [Cortex-M0](https://en.wikipedia.org/wiki/ARM_Cortex-M). It has not run on any of those chips.
+
+## Known limits
+
+- After an update is cut off, ESPHome keeps showing the old version until it restarts, although the MCU is in its bootloader. Install still works.
+- Images are checked for corruption and for the target they were built for. They are not signed.
+
+## Credits
+
+Parts of the core and the simulator come from JesseMcL's [GL-C-301W_ESPHome](https://github.com/JesseMcL/GL-C-301W_ESPHome). Updates are sent by their [esphome_tuya_mcu_dfu](https://github.com/JesseMcL/esphome_tuya_mcu_dfu), used unchanged. Both are [MIT](LICENSE) licensed.
