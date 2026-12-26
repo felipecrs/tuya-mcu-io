@@ -360,11 +360,15 @@ static void test_app_trial(void)
     app_init("1.0.0");
     restarts = 0;
     send(app_rx, TCMD_DP_QUERY, "", 0);
-    app_run(3 * CONFIRM_TIMEOUT_MS);        /* heard, so no restart */
-    CHECK(restarts == 0 && flash[CONFIRM_ADDR] == 0xFF);    /* nor trust by time alone */
+    app_run(CONFIRM_TIMEOUT_MS - 1);
+    CHECK(restarts == 0 && flash[CONFIRM_ADDR] == 0xFF);    /* time alone proves nothing */
+    app_run(1);
+    CHECK(restarts == 1);                   /* deaf after the query */
 
     app_init("1.0.0");
-    send(app_rx, TCMD_DP_QUERY, "", 0);
+    restarts = 0;
+    app_run(CONFIRM_AFTER_MS);
+    send(app_rx, TCMD_DP_QUERY, "", 0);     /* the wait starts here, not at the start */
     app_run(CONFIRM_AFTER_MS - 1);
     heartbeat();                            /* too soon */
     CHECK(flash[CONFIRM_ADDR] == 0xFF);
@@ -372,6 +376,10 @@ static void test_app_trial(void)
     app_run(1);
     heartbeat();
     CHECK(flash[CONFIRM_ADDR] == 0);
+    flash[CONFIRM_ADDR] = 0xFF;             /* written once, never again */
+    heartbeat();
+    CHECK(flash[CONFIRM_ADDR] == 0xFF);
+    flash[CONFIRM_ADDR] = 0;
     app_init("1.0.0");                      /* remembered across a restart */
     app_run(3 * CONFIRM_TIMEOUT_MS);
     CHECK(restarts == 0);

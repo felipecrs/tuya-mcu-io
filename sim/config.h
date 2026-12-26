@@ -18,11 +18,10 @@
 
 #define DEBOUNCE_MS         20
 
-/* A new release restarts if the module has not got through to it within
- * CONFIRM_TIMEOUT_MS, longer than the module's 15 s heartbeat, and after a few
- * such starts the bootloader keeps it out. Once through, it is trusted if it
- * still hears the module CONFIRM_AFTER_MS later. A real device can allow more
- * for both, say a minute. */
+/* A new release is trusted once it still hears the module CONFIRM_AFTER_MS after
+ * the datapoint query. It restarts if CONFIRM_TIMEOUT_MS passes first, counted
+ * from the start and again from the query, and after a few such starts the
+ * bootloader keeps it out. A real device can allow more, say 60000 and 90000. */
 #define CONFIRM_TIMEOUT_MS  20000
 #define CONFIRM_AFTER_MS    3000
 

@@ -11,8 +11,8 @@
 #if NUM_OUTPUTS < 1 || NUM_INPUTS < 1 || DEBOUNCE_MS > 255
 #error "needs at least one output, one input, and DEBOUNCE_MS up to 255"
 #endif
-#if CONFIRM_TIMEOUT_MS < 20000
-#error "CONFIRM_TIMEOUT_MS must outlast the module's 15 s heartbeat: 20000 or more"
+#if CONFIRM_TIMEOUT_MS < CONFIRM_AFTER_MS + 17000
+#error "CONFIRM_TIMEOUT_MS must leave CONFIRM_AFTER_MS plus the module's 15 s heartbeat: add 17000 or more"
 #endif
 
 static const uint32_t max_on_ms[] = OUTPUT_MAX_ON_MS;
@@ -177,8 +177,9 @@ void app_tick(void)
 
     link_tick();
 
-    /* on trial and the module has not got through: restarting costs a try */
-    if (!confirmed && ++trial_ms == CONFIRM_TIMEOUT_MS && !heard)
+    /* not trusted in time, since the start or since the query: restarting
+     * costs a try */
+    if (!confirmed && ++trial_ms == CONFIRM_TIMEOUT_MS)
         hal_restart(0);
 
     if (silence_ms < SILENCE_TIMEOUT_MS && ++silence_ms == SILENCE_TIMEOUT_MS) {
