@@ -192,6 +192,8 @@ async def scenario(program, processes):
     await sim.expect("APP 1.1.0 running", 30)
     await home.wait("MCU firmware", installed("1.1.0"), 70)
     print("  update entity: installed 1.1.0")
+    await sim.expect("APP confirmed", 15)           # on its first start
+    assert not any("APP restarting" in line for line in sim.lines)
 
     step("back to 1.0.0, then lose power halfway through the update")
     await sim.kill()
@@ -218,6 +220,38 @@ async def scenario(program, processes):
     await sim.expect("APP 1.1.0 running", 40)
     await home.wait("MCU firmware", installed("1.1.0"), 70)
     print("  update entity: installed 1.1.0")
+    await sim.expect("APP confirmed", 15)
+    assert not any("APP restarting" in line for line in sim.lines)
+    home.switch("Output 1", True)
+    await sim.expect("output 1 on", 20)
+
+    step("a release that never hears the module: the bootloader takes over by itself")
+    await sim.kill()
+    sim = processes["sim"] = await mcu("--install", old, "--deaf", "1.1.0")
+    await sim.expect("APP confirmed", 20)           # tuya: notices the swap at its next heartbeat
+    await home.wait("MCU firmware", installed("1.0.0"), 40)
+    await home.wait("Output 1", is_off, 20)         # tuya: has read its datapoints too
+    mark = home.mark("MCU firmware")
+    home.install()
+    await sim.expect("APP 1.1.0 running", 30)
+    start = time.monotonic()
+    await sim.expect("BOOT not starting an unproven app", 80)
+    print(f"  in the bootloader after {time.monotonic() - start:.0f} s, without a power cycle")
+    await home.wait("MCU firmware", lambda s: s.in_progress, since=mark)
+    await home.wait("MCU firmware", lambda s: not s.in_progress, 40)
+    assert sum(line.startswith("APP 1.1.0 running") for line in sim.lines) == 3
+
+    step("power cycle, then install a release that works")
+    await sim.kill()
+    sim = processes["sim"] = await mcu()            # same flash, and nothing deaf
+    await sim.expect("BOOT not starting an unproven app")
+    home.install()
+    await sim.expect("APP 1.1.0 running", 40)
+    await sim.expect("APP confirmed", 40)
+    await home.wait("MCU firmware", installed("1.1.0"), 70)
+    print("  update entity: installed 1.1.0, confirmed by the module")
+    # a write made before tuya: reads the datapoints again is compared with a stale value
+    await home.wait("Output 1", is_off, 20)
     home.switch("Output 1", True)
     await sim.expect("output 1 on", 20)
 

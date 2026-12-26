@@ -62,6 +62,22 @@ uint8_t boot_app_valid(void)
     return image_ok(RECORD_ADDR);
 }
 
+/* Start the application, unless its trial is used up */
+static void launch(void)
+{
+    static const uint8_t mark[MARK_SIZE];           /* zeros */
+    uint8_t i = 0;
+
+    if (hal_flash_read(CONFIRM_ADDR) == 0xFF) {     /* still on trial */
+        while (i < BOOT_TRIES && hal_flash_read(TRY_ADDR + i * MARK_SIZE) != 0xFF)
+            i++;
+        if (i == BOOT_TRIES)
+            return;                                 /* stay in the bootloader */
+        hal_flash_write(TRY_ADDR + i * MARK_SIZE, mark, MARK_SIZE);
+    }
+    hal_jump_app();
+}
+
 /* ---- update ---------------------------------------------------------- */
 static uint32_t be32(const uint8_t *p)
 {
@@ -99,7 +115,7 @@ static void finish(void)
         return;
     }
     link_send_empty(TCMD_OTA_DATA);
-    hal_jump_app();
+    launch();               /* on trial: erasing the page cleared the marks */
 }
 
 static void data(void)
@@ -191,7 +207,7 @@ void boot_init(uint32_t update_size)
     if (update_size)
         start(update_size);
     else if (state == ST_WAIT)
-        hal_jump_app();
+        launch();
 }
 
 void boot_rx(uint8_t b)
@@ -206,5 +222,5 @@ void boot_tick(void)
     /* asked to update but nothing came: back to the app, if it is whole.
      * Heartbeats don't count, the module keeps sending them. */
     if ((state == ST_WAIT || state == ST_READY) && ++idle_ms == WAIT_TIMEOUT_MS && boot_app_valid())
-        hal_jump_app();
+        launch();
 }

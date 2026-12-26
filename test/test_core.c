@@ -27,7 +27,7 @@ static uint8_t tx[4096];
 static size_t txn;
 static uint8_t flash[FLASH_SIZE];
 static uint8_t gpio[NUM_OUTPUTS], pins[NUM_INPUTS];
-static int jumps;
+static int jumps, restarts;
 static uint32_t update_size;
 static long power = -1;             /* flash operations left; -1 = no limit */
 static jmp_buf power_lost;
@@ -41,7 +41,7 @@ void hal_tx(uint8_t b)
 
 void hal_output_write(uint8_t i, uint8_t on) { gpio[i] = on; }
 uint8_t hal_input_read(uint8_t i) { return pins[i]; }
-void hal_start_update(uint32_t size) { update_size = size; }
+void hal_restart(uint32_t size) { update_size = size; restarts++; }
 void hal_jump_app(void) { jumps++; }
 uint8_t hal_flash_read(uint32_t a) { CHECK(a < FLASH_SIZE); return flash[a]; }
 
@@ -157,10 +157,14 @@ static int dp_report(uint8_t dp, uint8_t on)
     return is(0, TCMD_DP_REPORT, p, sizeof p);
 }
 
+/* a release that is past its trial */
 static void app_reset(void)
 {
     memset(pins, 0, sizeof pins);
+    memset(flash, 0xFF, sizeof flash);
+    flash[CONFIRM_ADDR] = 0;
     update_size = 0;
+    restarts = 0;
     app_init("1.0.0");
     txn = 0;
 }
@@ -331,9 +335,34 @@ static void test_app_starts_update(void)
     send_start(app_rx, APP_REGION_SIZE + 1);
     send(app_rx, TCMD_OTA_DATA, "\x00\x00\x13\x88", 4);    /* ignored, but leaves 5000 behind */
     send(app_rx, TCMD_OTA_START, "\x00\x00", 2);             /* too short to hold a size */
-    CHECK(update_size == 0 && gpio[0] == 1);
+    CHECK(restarts == 0 && gpio[0] == 1);
     send_start(app_rx, 5000);
-    CHECK(update_size == 5000 && gpio[0] == 0);
+    CHECK(restarts == 1 && update_size == 5000 && gpio[0] == 0);
+}
+
+/* A new release restarts until the module gets through, then never again */
+static void test_app_trial(void)
+{
+    app_reset();
+    flash[CONFIRM_ADDR] = 0xFF;             /* not proven yet */
+    app_init("1.0.0");
+    app_run(CONFIRM_TIMEOUT_MS - 1);
+    heartbeat();                            /* none of these prove both directions */
+    send(app_rx, TCMD_PRODUCT, "", 0);
+    send(app_rx, TCMD_CONF, "", 0);
+    set_dp(1, 1);
+    CHECK(restarts == 0 && flash[CONFIRM_ADDR] == 0xFF);
+    app_run(1);
+    CHECK(restarts == 1 && update_size == 0);
+
+    app_init("1.0.0");
+    restarts = 0;
+    send(app_rx, TCMD_DP_QUERY, "", 0);
+    CHECK(flash[CONFIRM_ADDR] == 0);
+    app_run(3 * CONFIRM_TIMEOUT_MS);
+    app_init("1.0.0");                      /* remembered across a restart */
+    app_run(3 * CONFIRM_TIMEOUT_MS);
+    CHECK(restarts == 0);
 }
 
 /* ---- bootloader ------------------------------------------------------ */
@@ -598,6 +627,42 @@ static void test_boot_uneven_packets(void)
     CHECK(packet(&new_img, new_img.len, 0) && flash_holds(&new_img));
 }
 
+/* 1 if power on starts the application */
+static int starts(void)
+{
+    jumps = 0;
+    boot_init(0);
+    return jumps;
+}
+
+static void test_boot_trial(void)
+{
+    const char *product = "{\"p\":\"tuya_io_sim\",\"v\":\"0.0.0\",\"m\":0}";
+    int i;
+
+    install(&old_img);                      /* programmed, never proven */
+    for (i = 0; i < BOOT_TRIES; i++)
+        CHECK(starts());
+    CHECK(!starts() && !starts());          /* kept out, power cycle after power cycle */
+    send(boot_rx, TCMD_PRODUCT, "", 0);
+    CHECK(is(0, TCMD_PRODUCT, product, (uint16_t)strlen(product)));
+    send_start(boot_rx, new_img.len);
+    boot_run(20000);                        /* no data: the timeout must not revive it */
+    CHECK(jumps == 0);
+
+    CHECK(transfer(&new_img) && jumps == 1);    /* a new release, a new trial */
+    for (i = 1; i < BOOT_TRIES; i++)
+        CHECK(starts());
+    CHECK(!starts());
+
+    install(&old_img);
+    flash[CONFIRM_ADDR] = 0;                /* as the application writes it */
+    for (i = 0; i < 3 * BOOT_TRIES; i++)
+        CHECK(starts());
+    CHECK(flash[TRY_ADDR] == 0xFF);         /* no flash writes once proven */
+    CHECK(transfer(&new_img) && flash[CONFIRM_ADDR] == 0xFF);
+}
+
 /* Lose power at every single flash operation of an update */
 static void test_boot_power_cut(void)
 {
@@ -639,6 +704,7 @@ int main(void)
     test_silent_module();
     test_bad_input();
     test_app_starts_update();
+    test_app_trial();
     test_boot_power_on();
     test_boot_update();
     test_boot_rejects();
@@ -647,6 +713,7 @@ int main(void)
     test_boot_bad_record();
     test_boot_flash_fault();
     test_boot_uneven_packets();
+    test_boot_trial();
     test_boot_power_cut();
     printf("core tests passed\n");
     return 0;

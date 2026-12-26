@@ -9,6 +9,7 @@ So far only the chip-independent part exists, running on a PC against a simulate
 - Outputs and inputs are boolean datapoints of [Tuya's serial protocol](https://developer.tuya.com/en/docs/iot/tuya-cloud-universal-serial-port-access-protocol?id=K9hhi0xxtn9cb) (output n is DP n, input n is DP 100+n), so ESPHome's [`tuya`](https://esphome.io/components/tuya/) switches and binary sensors work unchanged.
 - Failsafes: a maximum on-time per output, and a set state per output when the module goes silent. Both are fixed at build time, like the pin map.
 - Updates: the bootloader takes Tuya's `0x0A`/`0x0B` upgrade commands and marks the application valid only after its CRC matches. An update cut off after its first data leaves the MCU in the bootloader, which reports every output off and waits for a retry. Cut off earlier, the old application runs again. ESPHome sends the image with the [`tuya_mcu_dfu`](https://github.com/JesseMcL/esphome_tuya_mcu_dfu) update entity.
+- Recovery: a new release is on trial until the module's datapoint query reaches it, which takes both serial directions working. Without it the application restarts after `CONFIRM_TIMEOUT_MS`, and after three starts the bootloader keeps it out and waits for an update. A release that is deaf, mute or crash-looping under the watchdog can be replaced without a programmer.
 
 ## Run the test
 
@@ -18,7 +19,7 @@ Needs Linux (on Windows, WSL) with [GCC](https://gcc.gnu.org/), [socat](http://w
 ./test.sh
 ```
 
-It tests the core in C, then builds ESPHome for its [`host` platform](https://esphome.io/components/host/), which talks to the simulated MCU over a pseudo-terminal. The test drives ESPHome over its native API, as [Home Assistant](https://www.home-assistant.io/) would: it switches outputs, reads an input change, lets the failsafes act, installs an update, then cuts power halfway through another one and installs it again.
+It tests the core in C, then builds ESPHome for its [`host` platform](https://esphome.io/components/host/), which talks to the simulated MCU over a pseudo-terminal. The test drives ESPHome over its native API, as [Home Assistant](https://www.home-assistant.io/) would: it switches outputs, reads an input change, lets the failsafes act, installs an update, cuts power halfway through another one and installs it again, then installs a release that never hears the module and waits for the bootloader to take it back.
 
 ## ESPHome version
 
@@ -28,16 +29,18 @@ The update entity needs an ESPHome older than 2026.12. `tuya_mcu_dfu` no longer 
 
 A port provides a `config.h` (see `sim/config.h`, with at least one output and one input) and the functions in `core/hal.h`, which also says how to call the core. The application is `app.c` + `link.c`, the bootloader `boot.c` + `link.c`. The port also has to:
 
-- enable the watchdog
+- run the bootloader after every reset, so the starts of a release on trial are counted
+- enable the watchdog; without it, getting rid of a release that hangs takes a few power cycles
 - leave the outputs off while the chip is in reset and in the bootloader
 - report the same version to `app_init()` as `tools/mkimage.py` writes in the image footer
 
-The core compiles with GCC, with [SDCC](https://sdcc.sourceforge.net/) for [8051](https://en.wikipedia.org/wiki/Intel_MCS-51) (large memory model) and [STM8](https://en.wikipedia.org/wiki/STM8), and for [Cortex-M0](https://en.wikipedia.org/wiki/ARM_Cortex-M). It has not run on any of those chips. With an empty HAL, the 8051 bootloader takes 3.5 KB of flash.
+The core compiles with GCC, with [SDCC](https://sdcc.sourceforge.net/) for [8051](https://en.wikipedia.org/wiki/Intel_MCS-51) (large memory model) and [STM8](https://en.wikipedia.org/wiki/STM8), and for [Cortex-M0](https://en.wikipedia.org/wiki/ARM_Cortex-M). It has not run on any of those chips. With an empty HAL, the 8051 bootloader takes 3.7 KB of flash, close to the 4 KB LDROM of Nuvoton's small 8051 chips. In the small memory model with the receive buffer (`link_data`) declared `__xdata` it takes 2.9 KB.
 
 ## Known limits
 
 - After an update is cut off, ESPHome keeps showing the old version until it restarts, although the MCU is in its bootloader. Install still works.
-- The bootloader starts any whole application right away. A release that passes the CRC but hangs, or never answers `0x0A`, can only be replaced with a programmer.
+- A release that gets the datapoint query is trusted from then on. If it later breaks its handling of `0x0A`, replacing it takes a programmer.
+- A release that the module never gets through to, for example because ESPHome isn't running yet, ends up in the bootloader after three timeouts with every output off. Install it again once the module is there.
 - While the MCU is in its bootloader every output is off, including one whose safe state is on.
 - An image built for another target replaces the application before the bootloader rejects it. `chip_family` in the ESPHome config makes ESPHome refuse the wrong manifest first.
 - Images are checked for corruption and for the target they were built for. They are not signed.

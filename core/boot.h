@@ -22,9 +22,20 @@
 #define RECORD_SIZE         12
 #define RECORD_ADDR         APP_REGION_SIZE
 
+/* A new application is on trial until the module gets through to it: it then
+ * writes the mark at CONFIRM_ADDR. Until then the bootloader counts its starts
+ * in the marks that follow, and after BOOT_TRIES of them does not start it
+ * again. A mark is written once after the page erase, so no flash has to
+ * program a byte twice, and 8 bytes covers flash that programs that many at
+ * once. */
+#define MARK_SIZE           8
+#define CONFIRM_ADDR        (RECORD_ADDR + 16)
+#define TRY_ADDR            (CONFIRM_ADDR + MARK_SIZE)
+#define BOOT_TRIES          3
+
 uint8_t boot_app_valid(void);
 /* update_size: from the application's 0x0A, or 0 after power on or reset,
- * which starts a valid application right away. */
+ * which starts a valid application right away unless it used up its trial. */
 void boot_init(uint32_t update_size);
 void boot_rx(uint8_t b);
 void boot_tick(void);               /* every 1 ms */

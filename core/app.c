@@ -11,6 +11,9 @@
 #if NUM_OUTPUTS < 1 || NUM_INPUTS < 1 || DEBOUNCE_MS > 255
 #error "needs at least one output, one input, and DEBOUNCE_MS up to 255"
 #endif
+#if CONFIRM_TIMEOUT_MS < 20000
+#error "CONFIRM_TIMEOUT_MS must outlast the module's 15 s heartbeat: 20000 or more"
+#endif
 
 static const uint32_t max_on_ms[] = OUTPUT_MAX_ON_MS;
 static const uint8_t safe_state[] = OUTPUT_SAFE_STATE;
@@ -25,6 +28,8 @@ static uint32_t on_ms[NUM_OUTPUTS];
 static uint8_t  inputs[NUM_INPUTS];
 static uint8_t  bounce_ms[NUM_INPUTS];
 static uint32_t silence_ms;             /* stops at SILENCE_TIMEOUT_MS */
+static uint8_t  confirmed;              /* the module has got through */
+static uint32_t trial_ms;
 
 static void set_output(uint8_t i, uint8_t on)
 {
@@ -78,6 +83,16 @@ static void deliver(void)
         report_all();
 }
 
+/* Tell the bootloader that this release works */
+static void confirm(void)
+{
+    static const uint8_t mark[MARK_SIZE];           /* zeros */
+
+    if (!confirmed)
+        hal_flash_write(CONFIRM_ADDR, mark, MARK_SIZE);
+    confirmed = 1;
+}
+
 static void start_update(void)
 {
     uint32_t size;
@@ -92,7 +107,7 @@ static void start_update(void)
         return;
     for (i = 0; i < NUM_OUTPUTS; i++)
         set_output(i, 0);
-    hal_start_update(size);             /* the bootloader sends the reply */
+    hal_restart(size);                  /* the bootloader sends the reply */
 }
 
 static void handle_frame(void)
@@ -105,6 +120,8 @@ static void handle_frame(void)
         break;
     case TCMD_DP_QUERY:
         report_all();
+        /* the last step of the module's init: it hears us and we hear it */
+        confirm();
         break;
     case TCMD_OTA_START:
         start_update();
@@ -122,6 +139,8 @@ void app_init(const char *fw_version)
     version = fw_version;
     link_reset();
     silence_ms = 0;
+    confirmed = hal_flash_read(CONFIRM_ADDR) != 0xFF;
+    trial_ms = 0;
     for (i = 0; i < NUM_OUTPUTS; i++)
         set_output(i, 0);
     for (i = 0; i < NUM_INPUTS; i++) {
@@ -149,6 +168,10 @@ void app_tick(void)
     uint8_t i, raw;
 
     link_tick();
+
+    /* on trial and the module has not got through: restarting costs a try */
+    if (!confirmed && ++trial_ms == CONFIRM_TIMEOUT_MS)
+        hal_restart(0);
 
     if (silence_ms < SILENCE_TIMEOUT_MS && ++silence_ms == SILENCE_TIMEOUT_MS) {
         for (i = 0; i < NUM_OUTPUTS; i++) {

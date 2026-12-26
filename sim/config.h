@@ -18,6 +18,11 @@
 
 #define DEBOUNCE_MS         20
 
+/* A new release restarts if the module has not got through to it by then, and
+ * after a few such starts the bootloader keeps it out. Longer than the
+ * module's 15 s heartbeat; a real device can allow more. */
+#define CONFIRM_TIMEOUT_MS  20000
+
 /* Flash for the image; the next page holds the validity record */
 #define APP_REGION_SIZE     16384
 #define FLASH_PAGE_SIZE     1024
