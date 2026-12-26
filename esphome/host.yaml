@@ -12,8 +12,10 @@ esphome:
 host:
 
 external_components:
-  # Pinned. It does not compile with ESPHome 2026.12, see the TODO in test.sh.
-  - source: github://JesseMcL/esphome_tuya_mcu_dfu@57facad14d2d1eddc5ff076d60ba0231a6d368ae
+  # TODO: use https://github.com/JesseMcL/esphome_tuya_mcu_dfu once it builds with
+  # ESPHome 2026.12 (https://github.com/esphome/esphome/pull/22291), see
+  # components/tuya_mcu_dfu/README.md
+  - source: {type: local, path: components}
     components: [tuya_mcu_dfu]
 
 logger:

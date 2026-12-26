@@ -6,9 +6,8 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-# TODO: unpin once https://github.com/JesseMcL/esphome_tuya_mcu_dfu builds with
-# ESPHome 2026.12, broken by https://github.com/esphome/esphome/pull/22291
-ESPHOME=esphome==${ESPHOME_VERSION:-2026.11.3}
+# The newest release the whole test has passed on
+ESPHOME=esphome==${ESPHOME_VERSION:-2026.12.2}
 # ESPHome's build tree, on the Linux filesystem: far faster than /mnt/...
 export ESPHOME_DATA_DIR=${ESPHOME_DATA_DIR:-$HOME/.cache/tuya-mcu-io}
 CFLAGS="-std=c99 -Wall -Wextra -Werror -pedantic -O2 -Icore -Isim"

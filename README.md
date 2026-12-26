@@ -23,7 +23,7 @@ It tests the core in C, then builds ESPHome for its [`host` platform](https://es
 
 ## ESPHome version
 
-The update entity needs an ESPHome older than 2026.12. `tuya_mcu_dfu` no longer compiles since [esphome#22291](https://github.com/esphome/esphome/pull/22291) moved part of the `tuya` component to a subclass. Switches, binary sensors and failsafes also pass on 2026.12.2, tried without the update entity. `test.sh` uses 2026.11.3.
+The update entity needs ESPHome 2026.12 or newer, and `test.sh` uses 2026.12.2. `tuya_mcu_dfu` doesn't build there as published, because [esphome#22291](https://github.com/esphome/esphome/pull/22291) split the `tuya` component, so this repository carries [a patched copy](esphome/components/tuya_mcu_dfu/) until upstream does.
 
 ## Porting to a chip
 
@@ -47,4 +47,4 @@ The core compiles with GCC, with [SDCC](https://sdcc.sourceforge.net/) for [8051
 
 ## Credits
 
-Parts of the core and the simulator come from JesseMcL's [GL-C-301W_ESPHome](https://github.com/JesseMcL/GL-C-301W_ESPHome). Updates are sent by their [esphome_tuya_mcu_dfu](https://github.com/JesseMcL/esphome_tuya_mcu_dfu), used unchanged. Both are [MIT](LICENSE) licensed.
+Parts of the core and the simulator come from JesseMcL's [GL-C-301W_ESPHome](https://github.com/JesseMcL/GL-C-301W_ESPHome). Updates are sent by their [esphome_tuya_mcu_dfu](https://github.com/JesseMcL/esphome_tuya_mcu_dfu), of which [a patched copy](esphome/components/tuya_mcu_dfu/) is included. Both are [MIT](LICENSE) licensed.
