@@ -27,7 +27,7 @@ Needs [SDCC](https://sdcc.sourceforge.net/) (tested with 4.5.0) and Python 3.
 
 | File in `build/n76e003/` | For |
 | --- | --- |
-| `full-n76e003.bin`, `full-ms51.bin` | A programmer that restores whole chips: everything below, in one file per chip |
+| `full-n76e003.bin`, `full-ms51.bin` | A programmer that restores whole chips: the bootloader, the application and the config bytes, in one file per chip |
 | `boot.bin` | The programmer: the bootloader, in the 4 KB LDROM |
 | `aprom.bin` | The programmer: the application and its validity record |
 | `icp-config.json` | The programmer: the config bytes |
@@ -64,7 +64,7 @@ Such a programmer takes one file holding the whole chip: the flash, then the 5 c
 First do the three checks under [Wiring](#wiring). If the programmer powers the chip, the board must have no other supply.
 
 1. Read the chip and save the dump on your computer. It is the only copy of the stock firmware. Note which chip the programmer reports. [Look at the dump](#look-at-a-stock-dump) before you erase anything.
-2. Check the two guessed pins, as in step 3 below. Set them in `config.h`, build, and copy the new `update.bin` and `manifest.json` to your ESPHome folder.
+2. Check the two guessed pins, as in step 3 below. Set them and the two guessed levels in `config.h`, build, and copy the new `update.bin` and `manifest.json` to your ESPHome folder.
 3. Flash `full-n76e003.bin` or `full-ms51.bin`, the one for your chip.
 4. Read the chip again. The config bytes, the last 5 of the dump, must be `7F FB EF FF 0F`.
 5. Check the board as in step 6 below.
@@ -130,7 +130,7 @@ The first two only read the chip. Do not skip them: the stock firmware cannot be
 
    If it says the chip is locked, the firmware cannot be saved. Stop here and decide: **every write command of this tool, `-c` alone included, then erases the whole chip without asking.**
 
-3. Check the two guessed pins. With a multimeter, find which chip pin the contact reaches and how pin 6 drives the relay. Set them in `config.h`, build again, and copy the new files to the Pi and to your ESPHome folder.
+3. Check the two guessed pins. With a multimeter, find which chip pin the contact reaches and how pin 6 drives the relay. Set the pins and the two levels (`RELAY_ON_LEVEL`, `CONTACT_OPEN_LEVEL`) in `config.h`, build again, and copy the new files to the Pi and to your ESPHome folder.
 
 4. Erase and write:
 
@@ -140,7 +140,7 @@ The first two only read the chip. Do not skip them: the stock firmware cannot be
 
 5. Run step 1 again. The config bytes should read `7F FB EF FF 0F`.
 
-6. Disconnect the Pi, leave the gate motor disconnected, and power the board. ESPHome should find product `ck400a_io`, version `1.0.0`. Check that Contact follows the contact, and that the relay clicks only when you press **Press** and lets go after a second. Then connect the gate.
+6. Disconnect the Pi, leave the gate motor disconnected, and power the board. ESPHome should find product `ck400a_io`, version `1.0.0`. Work the gate's sensor by hand: Contact must read **Closed** with the sensor as it is when the gate is shut, and **Open** otherwise. If it is the other way round or never changes, fix `config.h` and send the new firmware over the air before going on, or **Close** would open a shut gate. Check that the relay clicks only when you press **Press** and lets go after a second. Then connect the gate. If the version shows `0.0.0` instead, the chip restarted too often before the new firmware was confirmed: press **Install** on **MCU firmware**.
 
 To go back to the stock firmware, run `-w stock-a.bin -l stock-a-ldrom.bin -c stock-a-config.json` (leave `-l` out if you got no LDROM file), then run step 1 again. The saved config file drops some bits, the reset pin setting among them. If the config bytes differ from your first reading, restore with a programmer that takes whole-chip images instead: the file is `stock-a.bin`, then `stock-a-ldrom.bin`, then the 5 config bytes you read first.
 

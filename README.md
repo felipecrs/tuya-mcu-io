@@ -45,7 +45,7 @@ The DY-CK400A garage door opener is the one device with a chip port so far. Read
 
 You get a garage door cover, a **Press** button, the **Contact** sensor and the **MCU firmware** update. **Press** does nothing until the MCU has reported, which the stock firmware does only when the contact changes. The contact reads "open" until the gate is shut, so a second **Close** while it closes presses again and stops the gate. If you go back to the stock MCU firmware, put your old ESPHome config back too.
 
-The package needs ESPHome 2026.12 or newer and sets no password or key. Keep the `api` and `ota` lines, or anyone on your network can operate the gate and replace the firmware. If the firmware on the module now has no [API encryption](https://esphome.io/components/api/), ESPHome refuses the first over-the-air install: leave the `ota` lines out that one time. There is no fallback access point, so add [`wifi.ap`](https://esphome.io/components/wifi/#access-point-mode) with a password and [`captive_portal`](https://esphome.io/components/captive_portal/) if you want one.
+The package needs ESPHome 2026.12 or newer and sets no password or key. Keep the `api` and `ota` lines, or anyone on your network can operate the gate and replace the firmware. If the firmware on the module now has no [API encryption](https://esphome.io/components/api/) or is older than ESPHome 2026.9.0, ESPHome refuses the first over-the-air install: leave the `ota` lines out that one time. There is no fallback access point, so add [`wifi.ap`](https://esphome.io/components/wifi/#access-point-mode) with a password and [`captive_portal`](https://esphome.io/components/captive_portal/) if you want one.
 
 ## Run the test
 
