@@ -29,9 +29,11 @@ static uint8_t tx[4096];
 static size_t txn;
 static uint8_t flash[FLASH_SIZE];
 static uint8_t pin_mode[PIN_COUNT], latch[PIN_COUNT];
+static uint8_t drove[PIN_COUNT];        /* set to a driving mode, however briefly */
 static int outside[PIN_COUNT];          /* the level held from outside, or -1 */
 static int jumps, restarts;
 static long reads;
+static size_t sent_before_erase;
 static uint32_t update_size;
 static long power = -1;             /* flash operations left; -1 = no limit */
 static jmp_buf power_lost;
@@ -48,6 +50,8 @@ void hal_pin_mode(uint8_t p, uint8_t m)
 {
     CHECK(hal_pin_ok(p));
     pin_mode[p] = m;
+    if (m == HAL_PUSH_PULL || m == HAL_OPEN_DRAIN)
+        drove[p] = 1;
     if (m == HAL_PULLUP)
         latch[p] = 1;
 }
@@ -83,6 +87,7 @@ uint8_t hal_flash_read(uint32_t a) { CHECK(a < FLASH_SIZE); reads++; return flas
 void hal_flash_erase(uint32_t a)
 {
     CHECK(a % FLASH_PAGE_SIZE == 0 && a < FLASH_SIZE);
+    sent_before_erase = txn;
     if (power == 0) {
         memset(flash + a, 0xFF, FLASH_PAGE_SIZE / 2);   /* cut mid erase */
         longjmp(power_lost, 1);
@@ -855,6 +860,8 @@ static void test_map_set(void)
     app_reset();
     set_dp(1, 1);
     send_map(two_pins, sizeof two_pins);
+    /* stored before any answer: the CPU halts while a page erases */
+    CHECK(sent_before_erase == 0 && flash[MAP_ADDR] == sizeof two_pins);
     /* the old outputs off first, and said so, and every old pin let go */
     CHECK(is(0, TCMD_DP_REPORT, old_off, sizeof old_off));
     CHECK(pin_mode[0x00] == HAL_FLOAT && pin_mode[0x01] == HAL_FLOAT &&
@@ -897,7 +904,8 @@ static void test_map_try(void)
 {
     static const uint8_t m[] = {MAP_TRY,
         0x03, MAP_OUTPUT | MAP_SAFE_ON, 0, 0,   /* no limit, on when silent */
-        0x04, MAP_OUTPUT, 0, 5};                /* 0.5 s */
+        0x04, MAP_OUTPUT, 0, 5,                 /* 0.5 s */
+        0x05, MAP_OUTPUT, 1, 0};                /* 25.6 s: a trial caps it */
 
     app_reset();
     send_map(m, sizeof m);
@@ -905,6 +913,7 @@ static void test_map_try(void)
     CHECK(pin_mode[0x03] == HAL_FLOAT && pin_mode[0x04] == HAL_FLOAT);  /* off drives nothing */
     set_dp(1, 1);
     set_dp(2, 1);
+    set_dp(3, 1);
     app_run(499);
     CHECK(drives(0x04) == 1);
     app_run(1);
@@ -912,12 +921,14 @@ static void test_map_try(void)
     app_run(TRY_MAX_ON_MS - 501);
     CHECK(drives(0x03) == 1);
     app_run(1);
-    CHECK(pin_mode[0x03] == HAL_FLOAT);
+    CHECK(pin_mode[0x03] == HAL_FLOAT && pin_mode[0x05] == HAL_FLOAT);
     set_dp(1, 1);
     set_dp(1, 0);
     CHECK(pin_mode[0x03] == HAL_FLOAT);
     outside[0x03] = 1;                      /* nothing to contend with while off */
+    txn = 0;
     app_run(10);
+    CHECK(txn == 0);
     set_dp(1, 1);
     CHECK(drives(0x03) == 1);
     app_run(SILENCE_TIMEOUT_MS);            /* off, whatever it asked for */
@@ -929,10 +940,11 @@ static void test_map_try(void)
 static void test_map_corrupt(void)
 {
     static const uint8_t uart[] = {MAP_KEEP, 0x06, MAP_OUTPUT, 0, 0};
+    static const uint8_t trial[] = {MAP_TRY, 0x03, MAP_OUTPUT, 0, 0};
     static const uint8_t corrupt[] = {DP_PIN_MAP, DPT_RAW, 0, 1, MAP_CORRUPT};
     int i;
 
-    for (i = 0; i < 4; i++) {
+    for (i = 0; i < 5; i++) {
         app_reset();
         write_record(two_pins, sizeof two_pins);
         if (i == 0)
@@ -941,6 +953,8 @@ static void test_map_corrupt(void)
             flash[MAP_ADDR] = 0x80;                     /* longer than any map */
         else if (i == 2)
             flash[MAP_ADDR + 1 + sizeof two_pins] ^= 1;     /* the CRC */
+        else if (i == 3)
+            write_record(trial, sizeof trial);          /* a trial is never stored */
         else
             write_record(uart, sizeof uart);            /* right CRC, wrong pin */
         power_cycle();
@@ -969,6 +983,10 @@ static void test_map_contention(void)
     CHECK(GPIO(0) && txn == 0);
     app_run(1);
     CHECK(pin_mode[0x00] == HAL_FLOAT && dp_report(1, 0));
+    txn = 0;
+    outside[0x00] = 1;                      /* let go: not looked at again */
+    app_run(100);
+    CHECK(txn == 0 && pin_mode[0x00] == HAL_FLOAT);
     outside[0x00] = -1;
     set_dp(1, 1);                           /* tried again */
     CHECK(GPIO(0));
@@ -978,7 +996,9 @@ static void test_map_contention(void)
     app_run(3);
     CHECK(pin_mode[0x00] == HAL_FLOAT);
 
+    drove[0x00] = 0;
     send_map(two_pins, sizeof two_pins);    /* open drain */
+    CHECK(!drove[0x00]);                    /* not driven again on the way out */
     outside[0x13] = 0;
     app_run(10);
     outside[0x13] = 1;
@@ -988,6 +1008,46 @@ static void test_map_contention(void)
     txn = 0;
     app_run(3);
     CHECK(pin_mode[0x13] == HAL_FLOAT && dp_report(1, 0));
+}
+
+/* A map longer than one byte of tenths, kept */
+static void test_map_long_on_time(void)
+{
+    static const uint8_t m[] = {MAP_KEEP, 0x03, MAP_OUTPUT, 1, 44};    /* 30 s */
+
+    app_reset();
+    send_map(m, sizeof m);
+    set_dp(1, 1);
+    app_run(29999);
+    CHECK(drives(0x03) == 1);
+    app_run(1);
+    CHECK(drives(0x03) == 0);
+}
+
+/* What takes the MCU off a trial: a trial of nothing, or the module starting over */
+static void test_map_trial_ends(void)
+{
+    static const uint8_t trial[] = {MAP_TRY, 0x03, MAP_OUTPUT, 0, 0};
+
+    app_reset();
+    set_dp(1, 1);
+    send_map(MAP_BYTES(MAP_TRY));           /* not on trial: nothing moves */
+    CHECK(GPIO(0) && reported_map(default_map + 4, 17));
+    send(app_rx, TCMD_PRODUCT, "", 0);
+    CHECK(GPIO(0));
+
+    send_map(trial, sizeof trial);
+    set_dp(1, 1);
+    send_map(MAP_BYTES(MAP_TRY));
+    CHECK(pin_mode[0x03] == HAL_FLOAT && drives(0x00) == 0);
+    CHECK(reported_map(default_map + 4, 17));
+
+    send_map(trial, sizeof trial);
+    set_dp(1, 1);
+    send(app_rx, TCMD_PRODUCT, "", 0);
+    CHECK(pin_mode[0x03] == HAL_FLOAT && drives(0x00) == 0);
+    send(app_rx, TCMD_DP_QUERY, "", 0);
+    CHECK(reported_map(default_map + 4, 17));
 }
 
 /* Lose power at every flash operation of storing a map */
@@ -1058,6 +1118,8 @@ int main(void)
     test_map_set();
     test_map_refused();
     test_map_try();
+    test_map_long_on_time();
+    test_map_trial_ends();
     test_map_corrupt();
     test_map_contention();
     test_map_power_cut();

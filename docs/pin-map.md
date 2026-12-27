@@ -4,14 +4,14 @@ One firmware runs on any board with the chip. ESPHome sends it a map of which pi
 
 ## Sending it
 
-The map is datapoint 200, type raw, on [Tuya's serial protocol](https://developer.tuya.com/en/docs/iot/tuya-cloud-universal-serial-port-access-protocol?id=K9hhi0xxtn9cb), so ESPHome's [`tuya`](https://esphome.io/components/tuya/) component carries it as it is, with no component of our own. [`pin-map.yaml`](../pin-map.yaml) sends `pin_map` whenever the MCU reports another map, unless that is the pin finder's trial.
+The map is datapoint 200, type raw, on [Tuya's serial protocol](https://developer.tuya.com/en/docs/iot/tuya-cloud-universal-serial-port-access-protocol?id=K9hhi0xxtn9cb), so ESPHome's [`tuya`](https://esphome.io/components/tuya/) component carries it as it is, with no component of our own. [`pin-map.yaml`](../pin-map.yaml) sends `pin_map` whenever the MCU reports another map, unless that is the pin finder's trial. An empty `pin_map` sends nothing, so the MCU keeps the map it has. The DY-CK400A package leaves it empty, so that build's own pins, from `config.h`, stay in charge.
 
 The first byte says what follows:
 
 | Byte | Direction | Meaning |
 | --- | --- | --- |
 | `0x01` | both | A map to keep. Sent: store it. Reported: the stored or built-in map in use |
-| `0x81` | both | A map to try: held in RAM, lost at the next restart. Alone, it lets go of every pin |
+| `0x81` | both | A map to try: held in RAM. Sent alone, it ends the trial |
 | `0x00` | report | The stored map is corrupt, nothing is driven |
 | `0xEE` | report | The map just sent was refused, the one in use did not change |
 
@@ -25,6 +25,8 @@ Then four bytes per pin:
 
 The n-th output in the map is datapoint n, the n-th input datapoint 100 + n. So a relay on P1.5 that may stay on for 1 s, and a contact on P1.0 with a pull-up, are `01 15 01 00 0A 10 04 00 00`.
 
+A trial ends, and the stored map is back, when the MCU restarts, gets `81` alone, or is asked for its product, which ESPHome does when it starts.
+
 ## Storing it
 
 The map has its own flash page, the last one of the app region: `len | map | CRC-16`. An update only erases the pages its image covers, and `mkimage.py` keeps images below that page, so the map survives updates. It is written only when it differs from the stored one (the flash is good for 100,000 erases).
@@ -34,6 +36,8 @@ The map has its own flash page, the last one of the app region: `len | map | CRC
 | nothing (first byte `0xFF`) | the built-in map if the build has one (DY-CK400A), else nothing |
 | a valid map | that map |
 | anything else | nothing, and reports `0x00` |
+
+A stored map wins over the built-in one. Once ESPHome has sent a `pin_map`, change the pins there: a change to `config.h` no longer reaches them.
 
 A map is valid if it has the right length, names each pin once, names only pins the port allows, sets no unknown flag, and gives inputs no on-time and no safe state. Stored maps also have to match their CRC.
 
@@ -54,6 +58,7 @@ The [N76E003 datasheet](https://www.nuvoton.com/export/resource-files/DS_N76E003
 | --- | --- | --- |
 | output | a button to ground, or another chip's output | A short whenever the two disagree. Rule 6 lets go after 3 ms if the other side wins. It cannot see a driver that the MCU overpowers |
 | output | a relay, a motor driver, a gate button | It switches, for as long as the maximum on-time. The MCU can't know what is safe to switch |
+| output | the Wi-Fi module's enable, reset or power | The module goes off. From a stored map, that is for good: nothing can send another one, and you flash the chip by wire again. On trial it is back after 1 s, so try a pin before you write it into `pin_map` |
 | input, with or without pull-up | anything | Nothing. The pull-up is weak |
 
 So disconnect whatever the board drives before you try pins on it.
@@ -66,9 +71,9 @@ The map doesn't cover the bootloader. The DY-CK400A build's drives P1.5 low and 
 
 | Control | What it does |
 | --- | --- |
-| **Pin** | The pin under test. Picking another lets go of the one before. **None** sends your `pin_map` again |
+| **Pin** | The pin under test. Picking another lets go of the one before. **None** brings the stored map back |
 | **Pin mode** | **Input**, **Input with pull-up**, **Output high** (push-pull) or **Output low** (open drain, it only ever pulls to ground) |
-| **Pin state** | **High** or **Low** for an input, **Driven high** or **Driven low** while an output is on |
+| **Pin state** | **High** or **Low** for an input, **Driven high** or **Driven low** while an output is on. **Held low by the board** (or high) when something else wins and the MCU lets go |
 
 An output is on for 1 s, then **Pin mode** goes back to **Input**. The MCU enforces the limit: on trial no output stays on for more than 2 s, and the pin is let go when it is off. While a pin is picked, your own entities on datapoints 1 and 101 show that pin.
 

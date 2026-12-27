@@ -156,6 +156,14 @@ static void release(void)
     link_end();
 }
 
+/* A trial over: back to the stored map, or the built-in one */
+static void reload(void)
+{
+    release();
+    map_len = map_load(map);
+    apply();
+}
+
 /* ---- commands from the module ---------------------------------------- */
 static void set_map(const LINK_DATA_MEM uint8_t *m, uint16_t len)
 {
@@ -165,6 +173,12 @@ static void set_map(const LINK_DATA_MEM uint8_t *m, uint16_t len)
         begin_map_report(1);
         link_put(MAP_REFUSED);
         link_end();
+        return;
+    }
+    if (m[0] == MAP_TRY && len == 1) {  /* a trial of nothing ends the trial */
+        if (map[0] == MAP_TRY)
+            reload();
+        report_all();
         return;
     }
     same = len == map_len;
@@ -253,8 +267,13 @@ static void start_update(void)
 
 static void handle_frame(void)
 {
-    if (link_handshake(version))
+    if (link_handshake(version)) {
+        /* tuya: asks for the product when it starts over, and a trial was for
+         * the session before */
+        if (link_cmd == TCMD_PRODUCT && map[0] == MAP_TRY)
+            reload();
         return;
+    }
     switch (link_cmd) {
     case TCMD_DP_DELIVER:
         deliver();

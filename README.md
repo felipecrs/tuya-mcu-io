@@ -1,7 +1,7 @@
 # Tuya MCU I/O firmware
 
 > [!WARNING]
-> This firmware has run on one real device, a DY-CK400A on the bench with its gate motor disconnected. It has not driven a real gate or been through a week of use. See [what was tested](ports/n76e003/README.md#tested-on-a-real-board). Everything else has only run on a PC, against a simulated MCU and an emulator.
+> This firmware has run on one real device, a DY-CK400A, which has opened and closed its gate once. It has not been through a week of use. See [what was tested](ports/n76e003/README.md#tested-on-a-real-board): the universal build, the pin finder and the latest changes have not run on a chip. Everything else has only run on a PC, against a simulated MCU and an emulator.
 
 Many [Tuya](https://developer.tuya.com/) devices keep their logic in a second chip, the MCU, which the Wi-Fi module only talks to over serial. With [ESPHome](https://esphome.io/) on the module you get whatever that MCU chooses to expose. This firmware reduces the MCU to inputs, outputs and failsafes, so every behaviour is written in ESPHome and MCU updates go over the air.
 
@@ -46,7 +46,7 @@ The DY-CK400A garage door opener is the one device with a chip port so far. Read
 
 You get a garage door cover, a **Press** button, the **Contact** sensor and the **MCU firmware** update. **Press** does nothing until the MCU has reported, which the stock firmware does only when the contact changes. The contact reads "open" until the gate is shut, so a second **Close** while it closes presses again and stops the gate. If you go back to the stock MCU firmware, put your old ESPHome config back too.
 
-The relay and the contact are in the package's `pin_map`, and the MCU starts with the same map, so an opener that already runs this firmware needs nothing new after an update.
+The relay and the contact are in the MCU firmware itself (`config.h`), so an opener that already runs this firmware needs nothing new after an update. To change them without rebuilding, set `pin_map` ([how](docs/pin-map.md)).
 
 The package needs ESPHome 2026.12 or newer and sets no password or key. Keep the `api` and `ota` lines, or anyone on your network can operate the gate and replace the firmware. If the firmware on the module now has no [API encryption](https://esphome.io/components/api/) or is older than ESPHome 2026.9.0, ESPHome refuses the first over-the-air install: leave the `ota` lines out that one time. There is no fallback access point, so add [`wifi.ap`](https://esphome.io/components/wifi/#access-point-mode) with a password and [`captive_portal`](https://esphome.io/components/captive_portal/) if you want one.
 

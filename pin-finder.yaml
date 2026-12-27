@@ -10,12 +10,12 @@ globals:
   # A pin is picked
   - id: finder_on
     type: bool
-  # The MCU said it is driving the pin
+  # millis() when the MCU said it is driving the pin, 0 when it is not
   - id: finder_driven
-    type: bool
+    type: uint32_t
 
 select:
-  # Picking a pin lets go of the one before; None returns to pin_map
+  # Picking a pin lets go of the one before; None returns to the MCU's own map
   - platform: template
     id: finder_pin
     name: Pin
@@ -31,7 +31,7 @@ select:
           else {
             id(finder_on) = false;
             id(finder_state).publish_state("No pin");
-            // An empty map on trial drives nothing; pin-map.yaml sends its own after it
+            // A trial with no pins ends the trial: the MCU goes back to its stored map
             id(tuya_mcu).set_raw_datapoint_value(200, {0x81});
           }
           id(finder_mode).make_call().set_option("Input").perform();
@@ -52,7 +52,7 @@ select:
           // Flags of docs/pin-map.md. "Output low" is open drain: it can only pull to ground
           const uint8_t flags = x == "Output high" ? 0x01 : x == "Output low" ? 0x07
                                 : x == "Input with pull-up" ? 0x04 : 0x00;
-          id(finder_driven) = false;
+          id(finder_driven) = 0;
           id(tuya_mcu).set_raw_datapoint_value(200, {0x81, pin, flags, 0, static_cast<uint8_t>(out ? 10 : 0)});
           if (out)
             id(tuya_mcu).force_set_boolean_datapoint_value(1, true);
@@ -78,12 +78,18 @@ tuya:
         - lambda: |-
             if (!id(finder_on))
               return;
+            const bool low = id(finder_mode).current_option() == "Output low";
             if (x) {
-              id(finder_driven) = true;
-              id(finder_state).publish_state(id(finder_mode).current_option() == "Output low" ? "Driven low"
-                                                                                              : "Driven high");
-            } else if (id(finder_driven)) {  // the MCU let go: time up, or the pin read the other level
-              id(finder_mode).make_call().set_option("Input").perform();
+              id(finder_driven) = std::max<uint32_t>(millis(), 1);  // never 0
+              id(finder_state).publish_state(low ? "Driven low" : "Driven high");
+            } else if (id(finder_driven)) {
+              // An output is on for 1 s. Off long before that, the pin read the
+              // other level and the MCU let it go
+              if (millis() - id(finder_driven) < 500)
+                id(finder_state).publish_state(low ? "Held high by the board" : "Held low by the board");
+              else
+                id(finder_mode).make_call().set_option("Input").perform();
+              id(finder_driven) = 0;
             }
     # The MCU restarted and runs its stored map again
     - sensor_datapoint: 200

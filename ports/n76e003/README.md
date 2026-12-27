@@ -6,7 +6,7 @@ For the Nuvoton [N76E003](https://www.nuvoton.com/products/microcontrollers/8bit
 - The universal one, for any other board: neither image touches a pin until ESPHome sends a map.
 
 > [!WARNING]
-> This has run on one DY-CK400A, on the bench with the gate motor disconnected. It has not driven a real gate. Read [what was tested](#tested-on-a-real-board), and check your own board with the motor disconnected (step 6 below) before it drives a gate.
+> This has run on one DY-CK400A, which has opened and closed its gate once. Read [what was tested](#tested-on-a-real-board), and check your own board with the motor disconnected (step 6 below) before it drives a gate.
 
 ## Pins
 
@@ -15,7 +15,7 @@ For the Nuvoton [N76E003](https://www.nuvoton.com/products/microcontrollers/8bit
 | Relay | P1.5 (pin 6) | `RELAY_*` | Verified: **Press** clicks it. The pin goes to R11, a 4.7 kΩ resistor |
 | Relay on level | high | `RELAY_ON_LEVEL` | Verified |
 | Gate contact | P1.0 (pin 7) | `CONTACT_PORT`, `CONTACT_BIT` | Verified. The pin runs under R6 straight to the sensor connector's square pad |
-| Gate open level | high | `CONTACT_OPEN_LEVEL` | Verified with the connector's pins shorted and open, not with the real sensor |
+| Gate open level | high | `CONTACT_OPEN_LEVEL` | Verified on the gate, with its own sensor |
 | UART to the Wi-Fi module | P0.6 (TXD), P0.7 (RXD), 9600 baud | | Verified: the module talks to the chip |
 
 A pin map may name P0.0, P0.1, P0.3, P0.4, P0.5, P1.0 to P1.5 and P1.7. Not the UART, the programming pins (P0.2, P1.6), reset (P2.0) or P3.0.
@@ -26,7 +26,7 @@ The relay is on for at most 1 s (`DEFAULT_PIN_MAP`), like the press of a button.
 
 ## Tested on a real board
 
-One DY-CK400A with an N76E003AQ20, on 2026-12-27, on the bench with the gate motor disconnected. These worked:
+One DY-CK400A with an N76E003AQ20, on 2026-12-27. On the bench with the gate motor disconnected, running [the release before the pin map](https://github.com/felipecrs/tuya-mcu-io/commit/adb13bc1a94871c0250edb1a3e9dfacbf2cfa148), these worked:
 
 - Flashing `full-n76e003.bin` onto the read-locked chip with a programmer that restores whole chips, which reported it flashed and verified.
 - The contact, with the sensor connector's two pins shorted (Closed) and open (Open). It is reported right after power-up, without waiting for a change.
@@ -35,7 +35,14 @@ One DY-CK400A with an N76E003AQ20, on 2026-12-27, on the bench with the gate mot
 - An update over Wi-Fi with `tuya_mcu_dfu`.
 - The trial: loose power restarted the chip three times in the first minute, which left it in the bootloader (version `0.0.0`, datapoint 1 off, no datapoint 101). **Install** recovered it.
 
-Not tested yet: the opener back on its real gate, its real reed sensor, a week of use, a power cut on the real gate or in the middle of an update, the watchdog, brown-out, the MS51XB9AE and the Raspberry Pi steps.
+Then, back on its gate, updated over Wi-Fi to the first build with the pin map (commit `e28f060`):
+
+- The update took about 8 s, and the gate did not move.
+- The chip reported its built-in pin map on datapoint 200.
+- One open and one close, watched by the owner: datapoint 1 went on, then off after 0.9 s and 1.1 s. Driving the relay did not set off the release of a held pin.
+- The gate's sensor: Contact went on 0.5 s after the first press, and off 13 s after the second.
+
+Not tested yet: the changes to the application after `e28f060`, the universal build, the pin finder, a map stored from ESPHome, a held pin, a week of use, a power cut on the real gate or in the middle of an update, the watchdog, brown-out, the MS51XB9AE and the Raspberry Pi steps.
 
 ## Build
 

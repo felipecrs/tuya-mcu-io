@@ -9,10 +9,9 @@ substitutions:
   mcu_manifest: manifest.json
   # Where the tuya_mcu_dfu component comes from
   tuya_mcu_io: github://felipecrs/tuya-mcu-io@master
-  # The relay on P1.5 for 1 s at most, the contact on P1.0 with a pull-up
-  # (docs/pin-map.md). The MCU firmware starts with this map
-  pin_map: "0x15, 0x01, 0, 10, 0x10, 0x04, 0, 0"
 
+# No pin_map here: the MCU firmware starts with config.h's pins. Set the
+# pin_map substitution only to change them without rebuilding (docs/pin-map.md)
 packages:
   pin_map: !include pin-map.yaml
 

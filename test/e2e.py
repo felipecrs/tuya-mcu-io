@@ -135,6 +135,10 @@ async def mcu(*args):
     return await Process("mcu", r".").start(str(BUILD / "mcu_sim"), MCU_TTY, str(FLASH), *args)
 
 
+async def esphome(program, log):
+    return await Process("esp", r"\[[IWE]\]\[tuya_mcu_dfu|MCU restarted").start(program, log=BUILD / log)
+
+
 async def scenario(program, processes):
     home = Home()
     old = str(BUILD / "app-1.0.0.bin")
@@ -143,8 +147,7 @@ async def scenario(program, processes):
     FLASH.unlink(missing_ok=True)
     sim = processes["sim"] = await mcu("--install", old)
     await sim.expect("APP 1.0.0 running")
-    esp = processes["esp"] = await Process("esp", r"\[[IWE]\]\[tuya_mcu_dfu|MCU restarted").start(
-        program, log=BUILD / "esphome.log")
+    esp = processes["esp"] = await esphome(program, "esphome.log")
     await home.connect()
     state = await home.wait("MCU firmware", installed("1.0.0"), 30)
     print(f"  update entity: installed {state.current_version}, latest {state.latest_version}")
@@ -209,10 +212,28 @@ async def scenario(program, processes):
         assert elapsed < 2
         await home.wait("Pin mode", lambda s: s.state == "Input")
         print(f"  driven {level} for {elapsed:.1f} s, then an input again")
+    sim.send("pin 12 0")                                # something holds it
+    await finder("Pin mode", "Output high", "Held low by the board")
+    await sim.expect("pin 12 released")
+    print("  held by the board: the MCU let go at once, and the finder says so")
+    sim.send("pin 12 z")
     await finder("Pin", "None", "No pin")
     await sim.expect("pin 00 low")                      # the outputs of pin_map again
     await home.wait("Input 1", is_off, 20)
     assert sim.lines.count("MAP stored") == 1           # a trial is not stored
+
+    step("ESPHome restarts while a pin is picked")
+    await finder("Pin", "P1.2", "Low")
+    await sim.expect("pin 00 released")
+    await esp.kill()
+    await home.client.disconnect(force=True)
+    esp = processes["esp"] = await esphome(program, "esphome-restarted.log")
+    home = Home()
+    await home.connect()
+    await sim.expect("pin 00 low", 30)                  # the stored map again
+    await home.wait("Input 1", is_off, 20)
+    await home.wait("Output 1", is_off, 20)
+    print("  the MCU is back on its stored map")
 
     step("the MCU restarts on its own, as after a watchdog reset")
     home.switch("Output 1", True)
