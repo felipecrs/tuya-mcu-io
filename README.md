@@ -16,7 +16,7 @@ Many [Tuya](https://developer.tuya.com/) devices keep their logic in a second ch
 
 The DY-CK400A garage door opener is the one device with a chip port so far. Read the warning above first, and don't operate the gate from ESPHome or Home Assistant while you do this.
 
-1. Read the chip and save its stock firmware, then trace the two guessed pins and set them in `config.h`. [ports/n76e003](ports/n76e003/) has the steps.
+1. Read the chip, and save its stock firmware if it isn't read-locked. The one read so far was locked, and flashing then erases the stock firmware for good. Check the relay and contact pins and their levels in `config.h`. [ports/n76e003](ports/n76e003/) has the steps.
 2. Build the MCU firmware and copy `manifest.json` and `update.bin` from `build/n76e003/` into your ESPHome config folder. ESPHome builds that image into the module's firmware, so after a change to `config.h`, build with a new version number, copy both files and install again.
 3. Install this config on the opener's Wi-Fi module. It includes [`dy-ck400a.yaml`](dy-ck400a.yaml) as an ESPHome [package](https://esphome.io/components/packages/):
 

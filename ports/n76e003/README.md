@@ -3,19 +3,21 @@
 For the DY-CK400A garage door opener, whose MCU is a Nuvoton [N76E003](https://www.nuvoton.com/products/microcontrollers/8bit-8051-mcus/low-pin-count-8051-series/n76e003/) or its successor [MS51XB9AE](https://www.nuvoton.com/export/resource-files/DS_MS51FB9AE_MS51XB9AE_MS51XB9BE_EN_Rev1.pdf). One build serves both.
 
 > [!WARNING]
-> This has never run on a chip. It is written from the datasheets and has only run on the [emulator](../../test/n76e003.py) in this repository. The board's pins come from a photo, and the gate contact's pin is unknown. Trace the pins before this drives a gate.
+> This has never run on a chip. It is written from the datasheets and has only run on the [emulator](../../test/n76e003.py) in this repository. The relay and contact pins come from a photo, and their levels are guesses. Check them before this drives a gate.
 
 ## Pins
 
 | What | Pin | In `config.h` | How sure |
 | --- | --- | --- | --- |
-| Relay | P1.5 (pin 6 of the 20-pin QFN) | `RELAY_*` | Traced from a photo: goes to a 4.7 kΩ resistor, probably the relay driver |
+| Relay | P1.5 (pin 6) | `RELAY_*` | Traced from a photo: goes to R11, a 4.7 kΩ resistor, probably the relay driver |
 | Relay on level | high | `RELAY_ON_LEVEL` | A guess |
-| Gate contact | P1.7 | `CONTACT_PORT`, `CONTACT_BIT` | A placeholder: the pin is unknown, so until you set it the contact reads "open" |
+| Gate contact | P1.0 (pin 7) | `CONTACT_PORT`, `CONTACT_BIT` | Traced from a photo: runs under R6 straight to the sensor connector's square pad. Not checked with a meter |
 | Gate open level | high | `CONTACT_OPEN_LEVEL` | A guess |
 | UART to the Wi-Fi module | P0.6 (TXD), P0.7 (RXD), 9600 baud | | Traced from a photo |
 
-The relay is on for at most 1 s (`OUTPUT_MAX_ON_MS`), like the press of a button. To try it on a bare N76E003 board, go by the port names, since other packages number the pins differently: an LED on P1.5, a switch from P1.7 to ground, and an ESPHome board on P0.6/P0.7. Power both from 3.3 V: P0.6 drives the ESP's input as high as the chip's supply.
+Pin numbers in this file are those of the N76E003**AQ20**. The BQ20 and CQ20 packages number their pins differently (their pin 7 is P1.5), so read the marking on the chip.
+
+The relay is on for at most 1 s (`OUTPUT_MAX_ON_MS`), like the press of a button. To try it on a bare N76E003 board, go by the port names, since other packages number the pins differently: an LED on P1.5, a switch from P1.0 to ground, and an ESPHome board on P0.6/P0.7. Power both from 3.3 V: P0.6 drives the ESP's input as high as the chip's supply.
 
 ## Build
 
@@ -63,13 +65,13 @@ Such a programmer takes one file holding the whole chip: the flash, then the 5 c
 
 First do the three checks under [Wiring](#wiring). If the programmer powers the chip, the board must have no other supply.
 
-1. Read the chip and save the dump on your computer. It is the only copy of the stock firmware. Note which chip the programmer reports. [Look at the dump](#look-at-a-stock-dump) before you erase anything.
-2. Check the two guessed pins, as in step 3 below. Set them and the two guessed levels in `config.h`, build, and copy the new `update.bin` and `manifest.json` to your ESPHome folder.
+1. Read the chip and note which chip the programmer reports. If it is not locked, save the dump on your computer, because it is the only copy of the stock firmware, and [look at it](#look-at-a-stock-dump) before you erase anything. If it is locked, there is nothing to save, and flashing erases the stock firmware for good. The one DY-CK400A read so far, on 2026-12-27, was locked.
+2. Check the pins and levels, as in step 3 below. If `config.h` needs a change, build again. Copy `update.bin` and `manifest.json` to your ESPHome folder.
 3. Flash `full-n76e003.bin` or `full-ms51.bin`, the one for your chip.
 4. Read the chip again. The config bytes, the last 5 of the dump, must be `7F FB EF FF 0F`.
 5. Check the board as in step 6 below.
 
-To go back to the stock firmware, flash the dump you saved. If the chip reports that it is locked, nothing can be read, and flashing erases the stock firmware for good.
+To go back to the stock firmware, flash the dump you saved. A locked chip leaves you none.
 
 ## Flash it from a Raspberry Pi 3B+
 
@@ -88,19 +90,19 @@ Copy `boot.bin`, `aprom.bin` and `icp-config.json` into that folder.
 
 ### Wiring
 
-The Pi's signals are fixed in the programmer's [source](https://github.com/nikitalita/NuMicro-8051-prog/blob/1093ddfbe65173dd93edfd1894c1e2aeb3c2bcc0/nuvo51icp/rpi.c). J1 holes are counted from the square pad.
+The Pi's signals are fixed in the programmer's [source](https://github.com/nikitalita/NuMicro-8051-prog/blob/1093ddfbe65173dd93edfd1894c1e2aeb3c2bcc0/nuvo51icp/rpi.c). J1 holes are counted from the square pad: 1 to 5 are 3V3, GND, DAT, CLK and RST, as a read of a real chip confirmed on 2026-12-27.
 
-| Pi header pin | Signal | J1 hole | Chip pin (QFN20) |
+| Pi header pin | Signal | J1 hole | Chip pin (AQ20) |
 | --- | --- | --- | --- |
-| 38 (GPIO20) | DAT | 3, probably | 4, P1.6 |
+| 38 (GPIO20) | DAT | 3 | 4, P1.6 |
 | 37 (GPIO26) | CLK | 4 | 14, P0.2 |
 | 40 (GPIO21) | RST | 5 | 18, P2.0 |
-| 39 | GND | ground, probably 2 | 3 |
+| 39 | GND | 2 | 3 |
 
 Before connecting anything:
 
 1. Disconnect the board from the gate opener and from mains.
-2. With a multimeter, check that holes 3 to 5 reach the chip pins above, and find the ground hole.
+2. With a multimeter, check that holes 2 to 5 reach the chip pins above.
 3. Power the board and measure the chip's supply (pin 5). The Pi's pins take 3.3 V at most. If the chip runs at 5 V, stop: DAT, CLK and RST then need level shifting, which this guide does not cover.
 
 Don't connect the Pi's 3.3 V pin to a board that has its own supply.
@@ -115,9 +117,9 @@ The first two only read the chip. Do not skip them: the stock firmware cannot be
    .venv/bin/python -m nuvoprogpy.nuvo51icpy -u
    ```
 
-   The device ID should be `0x00003650` (N76E003) or `0x05004B21` (MS51XB9AE).
+   The device ID should be `0x00003650` (N76E003) or `0x05004B21` (MS51XB9AE). The one DY-CK400A read so far reported `0x3650`, CID `0xFF` and config `79 FB 7B FF FF`: read-locked (CONFIG0 bit 1 is 0), booting from a 4 KB LDROM.
 
-2. Save the stock firmware, twice:
+2. If the chip is not locked, save the stock firmware, twice:
 
    ```sh
    .venv/bin/python -m nuvoprogpy.nuvo51icpy -r stock-a.bin
@@ -128,9 +130,9 @@ The first two only read the chip. Do not skip them: the stock firmware cannot be
 
    A chip with an LDROM gives two files each time, `stock-a.bin` and `stock-a-ldrom.bin`: keep both. `cmp` prints nothing when the reads match. Copy the files off the Pi, and never read into those names again, because the tool empties the file before it reads. The saved config file leaves out the reset pin setting, so keep the raw config bytes from step 1 as well.
 
-   If it says the chip is locked, the firmware cannot be saved. Stop here and decide: **every write command of this tool, `-c` alone included, then erases the whole chip without asking.**
+   If the chip is locked, there is nothing to save, and writing to it erases the stock firmware for good. Stop here and decide: **every write command of this tool, `-c` alone included, then erases the whole chip without asking.**
 
-3. Check the two guessed pins. With a multimeter, find which chip pin the contact reaches and how pin 6 drives the relay. Set the pins and the two levels (`RELAY_ON_LEVEL`, `CONTACT_OPEN_LEVEL`) in `config.h`, build again, and copy the new files to the Pi and to your ESPHome folder.
+3. Check the pins. With a multimeter, check that the sensor connector's square pad reaches pin 7, and find how pin 6 drives the relay. If `config.h` needs other pins or levels (`RELAY_ON_LEVEL`, `CONTACT_OPEN_LEVEL`), change them, build again, and copy the new files to the Pi and to your ESPHome folder.
 
 4. Erase and write:
 
@@ -142,7 +144,7 @@ The first two only read the chip. Do not skip them: the stock firmware cannot be
 
 6. Disconnect the Pi, leave the gate motor disconnected, and power the board. ESPHome should find product `ck400a_io`, version `1.0.0`. Work the gate's sensor by hand: Contact must read **Closed** with the sensor as it is when the gate is shut, and **Open** otherwise. If it is the other way round or never changes, fix `config.h` and send the new firmware over the air before going on, or **Close** would open a shut gate. Check that the relay clicks only when you press **Press** and lets go after a second. Then connect the gate. If the version shows `0.0.0` instead, the chip restarted too often before the new firmware was confirmed: press **Install** on **MCU firmware**.
 
-To go back to the stock firmware, run `-w stock-a.bin -l stock-a-ldrom.bin -c stock-a-config.json` (leave `-l` out if you got no LDROM file), then run step 1 again. The saved config file drops some bits, the reset pin setting among them. If the config bytes differ from your first reading, restore with a programmer that takes whole-chip images instead: the file is `stock-a.bin`, then `stock-a-ldrom.bin`, then the 5 config bytes you read first.
+To go back to a stock firmware you saved, run `-w stock-a.bin -l stock-a-ldrom.bin -c stock-a-config.json` (leave `-l` out if you got no LDROM file), then run step 1 again. The saved config file drops some bits, the reset pin setting among them. If the config bytes differ from your first reading, restore with a programmer that takes whole-chip images instead: the file is `stock-a.bin`, then `stock-a-ldrom.bin`, then the 5 config bytes you read first.
 
 If step 1 finds no chip, check the wiring. A chip with its reset pin disabled is harder to reach. JesseMcL's [flashing script](https://github.com/JesseMcL/GL-C-301W_ESPHome/blob/83a6a3c/mcu/scripts/pi_flash.py) for such a board has you power it up while the tool keeps retrying. None of this is tested here.
 

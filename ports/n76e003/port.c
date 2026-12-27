@@ -277,8 +277,8 @@ static void chip_init(void)
     MODE(RELAY_PORT, M1) &= (uint8_t)~RELAY_MASK;       /* push-pull */
     MODE(RELAY_PORT, M2) |= RELAY_MASK;
 
-    /* quasi-bidirectional with the latch at 1: only a weak pull-up, harmless
-     * if the placeholder pin turns out to be driven by something else */
+    /* quasi-bidirectional with the latch at 1: the weak pull-up the sensor's
+     * line needs, harmless if something else drives the pin */
     MODE(CONTACT_PORT, M1) &= (uint8_t)~CONTACT_MASK;
     MODE(CONTACT_PORT, M2) &= (uint8_t)~CONTACT_MASK;
     LATCH(CONTACT_PORT) |= CONTACT_MASK;

@@ -13,9 +13,10 @@
 #define RELAY_PORT          1
 #define RELAY_BIT           5
 #define RELAY_ON_LEVEL      1
-/* The contact's pin is UNKNOWN: P1.7 is a placeholder */
+/* Traced from a photo, not checked with a meter: P1.0 (pin 7 of the
+ * N76E003AQ20) runs straight to the sensor connector's square pad */
 #define CONTACT_PORT        1
-#define CONTACT_BIT         7
+#define CONTACT_BIT         0
 #define CONTACT_OPEN_LEVEL  1       /* pin level while the gate is open (DP 101 = 1) */
 /* ------------------------------------------------------------------------- */
 
