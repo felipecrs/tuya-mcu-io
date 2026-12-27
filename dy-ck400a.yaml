@@ -58,7 +58,17 @@ button:
     id: press
     name: Press
     on_press:
-      - lambda: "id(tuya_mcu).force_set_boolean_datapoint_value(1, true);"
+      - if:
+          condition:
+            # Until the MCU's first report, tuya sends a write up to 5 times, and
+            # the stock MCU, before you flash it, presses on every one
+            lambda: "return id(contact).has_state();"
+          then:
+            - lambda: "id(tuya_mcu).force_set_boolean_datapoint_value(1, true);"
+          else:
+            - logger.log:
+                level: WARN
+                format: "Not pressing: the MCU has not reported yet"
 
 cover:
   # The board behind the button starts, stops or reverses the motor on each press,
