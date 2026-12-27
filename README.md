@@ -1,7 +1,7 @@
 # Tuya MCU I/O firmware
 
 > [!WARNING]
-> No real chip has run this firmware. It has run on a PC: the chip-independent part against a simulated MCU, and the one chip port, for [Nuvoton N76E003 and MS51XB9AE](ports/n76e003/), on an emulator. Treat installing it on a device as untested work.
+> This firmware has run on one real device, a DY-CK400A on the bench with its gate motor disconnected. It has not driven a real gate or been through a week of use. See [what was tested](ports/n76e003/README.md#tested-on-a-real-board). Everything else has only run on a PC, against a simulated MCU and an emulator.
 
 Many [Tuya](https://developer.tuya.com/) devices keep their logic in a second chip, the MCU, which the Wi-Fi module only talks to over serial. With [ESPHome](https://esphome.io/) on the module you get whatever that MCU chooses to expose. This firmware reduces the MCU to inputs, outputs and failsafes, so every behaviour is written in ESPHome and MCU updates go over the air.
 
@@ -10,13 +10,13 @@ Many [Tuya](https://developer.tuya.com/) devices keep their logic in a second ch
 - Outputs and inputs are boolean datapoints of [Tuya's serial protocol](https://developer.tuya.com/en/docs/iot/tuya-cloud-universal-serial-port-access-protocol?id=K9hhi0xxtn9cb) (output n is DP n, input n is DP 100+n), so ESPHome's [`tuya`](https://esphome.io/components/tuya/) switches and binary sensors work unchanged.
 - Failsafes: a maximum on-time per output, and a set state per output when the module goes silent. Both are fixed at build time, like the pin map.
 - Updates: the bootloader takes Tuya's `0x0A`/`0x0B` upgrade commands and marks the application valid only after its CRC matches. An update cut off after its first data leaves the MCU in the bootloader, which reports every output off and waits for a retry. Cut off earlier, the old application runs again. ESPHome sends the image with the [`tuya_mcu_dfu`](https://github.com/JesseMcL/esphome_tuya_mcu_dfu) update entity.
-- Recovery: a new release is on trial until it proves itself. The module's datapoint query has to reach it, which takes both serial directions working, and it has to be still hearing the module `CONFIRM_AFTER_MS` later. If it isn't trusted within `CONFIRM_TIMEOUT_MS`, counted from the start and again from the query, the application restarts. Each start of a release on trial counts, and after three the bootloader keeps it out and waits for an update. This is meant to let you replace a release that is deaf or mute, or that hangs or crashes under the watchdog during its trial, without a programmer. The end-to-end test shows it for a deaf release, in the simulator.
+- Recovery: a new release is on trial until it proves itself. The module's datapoint query has to reach it, which takes both serial directions working, and it has to be still hearing the module `CONFIRM_AFTER_MS` later. If it isn't trusted within `CONFIRM_TIMEOUT_MS`, counted from the start and again from the query, the application restarts. Each start of a release on trial counts, and after three the bootloader keeps it out and waits for an update. This is meant to let you replace a release that is deaf or mute, or that hangs or crashes under the watchdog during its trial, without a programmer. The end-to-end test shows it for a deaf release, in the simulator. On the DY-CK400A, loose power restarted the chip three times in the first minute, which left it in the bootloader, and **Install** recovered it.
 
 ## Use it on a DY-CK400A
 
 The DY-CK400A garage door opener is the one device with a chip port so far. Read the warning above first, and don't operate the gate from ESPHome or Home Assistant while you do this.
 
-1. Read the chip, and save its stock firmware if it isn't read-locked. The one read so far was locked, and flashing then erases the stock firmware for good. Check the relay and contact pins and their levels in `config.h`. [ports/n76e003](ports/n76e003/) has the steps.
+1. Read the chip, and save its stock firmware if it isn't read-locked. The one read so far was locked, and flashing then erases the stock firmware for good. The relay and contact pins and levels in `config.h` work on the one board tested. [ports/n76e003](ports/n76e003/) has the steps.
 2. Build the MCU firmware and copy `manifest.json` and `update.bin` from `build/n76e003/` into your ESPHome config folder. ESPHome builds that image into the module's firmware, so after a change to `config.h`, build with a new version number, copy both files and install again.
 3. Install this config on the opener's Wi-Fi module. It includes [`dy-ck400a.yaml`](dy-ck400a.yaml) as an ESPHome [package](https://esphome.io/components/packages/):
 
@@ -70,7 +70,7 @@ A port provides a `config.h` (see `sim/config.h`, with at least one output and o
 - leave the outputs off while the chip is in reset and in the bootloader
 - report the same version to `app_init()` as `tools/mkimage.py` writes in the image footer
 
-[`ports/n76e003`](ports/n76e003/) is one such port, for the DY-CK400A garage door opener, with its own build, flashing steps and test. The core also compiles with GCC, with [SDCC](https://sdcc.sourceforge.net/) for [STM8](https://en.wikipedia.org/wiki/STM8), and for [Cortex-M0](https://en.wikipedia.org/wiki/ARM_Cortex-M). It has not run on any real chip.
+[`ports/n76e003`](ports/n76e003/) is one such port, for the DY-CK400A garage door opener, with its own build, flashing steps and test. The core also compiles with GCC, with [SDCC](https://sdcc.sourceforge.net/) for [STM8](https://en.wikipedia.org/wiki/STM8), and for [Cortex-M0](https://en.wikipedia.org/wiki/ARM_Cortex-M). Of these, only the N76E003 build has run on a real chip.
 
 An 8051 port has to use SDCC's small memory model, with `#define LINK_DATA_MEM __xdata` in `config.h`. The N76E003 bootloader then takes 3.5 KB of the 4 KB its [Nuvoton](https://www.nuvoton.com/) chip can give it (the LDROM). In the large model it doesn't fit.
 

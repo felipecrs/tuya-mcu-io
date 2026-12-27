@@ -3,21 +3,33 @@
 For the DY-CK400A garage door opener, whose MCU is a Nuvoton [N76E003](https://www.nuvoton.com/products/microcontrollers/8bit-8051-mcus/low-pin-count-8051-series/n76e003/) or its successor [MS51XB9AE](https://www.nuvoton.com/export/resource-files/DS_MS51FB9AE_MS51XB9AE_MS51XB9BE_EN_Rev1.pdf). One build serves both.
 
 > [!WARNING]
-> This has never run on a chip. It is written from the datasheets and has only run on the [emulator](../../test/n76e003.py) in this repository. The relay and contact pins come from a photo, and their levels are guesses. Check them before this drives a gate.
+> This has run on one DY-CK400A, on the bench with the gate motor disconnected. It has not driven a real gate. Read [what was tested](#tested-on-a-real-board), and check your own board with the motor disconnected (step 6 below) before it drives a gate.
 
 ## Pins
 
 | What | Pin | In `config.h` | How sure |
 | --- | --- | --- | --- |
-| Relay | P1.5 (pin 6) | `RELAY_*` | Traced from a photo: goes to R11, a 4.7 kΩ resistor, probably the relay driver |
-| Relay on level | high | `RELAY_ON_LEVEL` | A guess |
-| Gate contact | P1.0 (pin 7) | `CONTACT_PORT`, `CONTACT_BIT` | Traced from a photo: runs under R6 straight to the sensor connector's square pad. Not checked with a meter |
-| Gate open level | high | `CONTACT_OPEN_LEVEL` | A guess |
-| UART to the Wi-Fi module | P0.6 (TXD), P0.7 (RXD), 9600 baud | | Traced from a photo |
+| Relay | P1.5 (pin 6) | `RELAY_*` | Verified: **Press** clicks it. The pin goes to R11, a 4.7 kΩ resistor |
+| Relay on level | high | `RELAY_ON_LEVEL` | Verified |
+| Gate contact | P1.0 (pin 7) | `CONTACT_PORT`, `CONTACT_BIT` | Verified. The pin runs under R6 straight to the sensor connector's square pad |
+| Gate open level | high | `CONTACT_OPEN_LEVEL` | Verified with the connector's pins shorted and open, not with the real sensor |
+| UART to the Wi-Fi module | P0.6 (TXD), P0.7 (RXD), 9600 baud | | Verified: the module talks to the chip |
 
 Pin numbers in this file are those of the N76E003**AQ20**. The BQ20 and CQ20 packages number their pins differently (their pin 7 is P1.5), so read the marking on the chip.
 
 The relay is on for at most 1 s (`OUTPUT_MAX_ON_MS`), like the press of a button. To try it on a bare N76E003 board, go by the port names, since other packages number the pins differently: an LED on P1.5, a switch from P1.0 to ground, and an ESPHome board on P0.6/P0.7. Power both from 3.3 V: P0.6 drives the ESP's input as high as the chip's supply.
+
+## Tested on a real board
+
+One DY-CK400A with an N76E003AQ20, on 2026-12-27, on the bench with the gate motor disconnected. These worked:
+
+- Flashing `full-n76e003.bin` onto the read-locked chip with a programmer that restores whole chips, which reported it flashed and verified.
+- The contact, with the sensor connector's two pins shorted (Closed) and open (Open). It is reported right after power-up, without waiting for a change.
+- A press from Home Assistant: the relay clicked, and datapoint 1 read on, then off 1.17 s later (the limit is 1 s).
+- An update over Wi-Fi with `tuya_mcu_dfu`.
+- The trial: loose power restarted the chip three times in the first minute, which left it in the bootloader (version `0.0.0`, datapoint 1 off, no datapoint 101). **Install** recovered it.
+
+Not tested yet: the opener back on its real gate, its real reed sensor, a week of use, a power cut with the gate closed or in the middle of an update, the watchdog, brown-out, the MS51XB9AE and the Raspberry Pi steps.
 
 ## Build
 
@@ -64,6 +76,8 @@ Change the ESPHome config before you flash the chip. One written for the stock M
 Such a programmer takes one file holding the whole chip: the flash, then the 5 config bytes. The build writes one per chip, because the N76E003 has 18 KB of flash and the MS51XB9AE 16 KB. Don't give it `aprom.bin`, `boot.bin` or the other chip's file. A programmer may write such a file to the application area only and report success. The chip then runs without the bootloader, and the checks at the end still pass.
 
 First do the three checks under [Wiring](#wiring). If the programmer powers the chip, the board must have no other supply.
+
+On the board tested, the chip answered through J1 only with the ground wire disconnected while the programmer's 3V3 powered the board. Don't copy that: the supply current then returns through the signal wires. The cause is unknown (the powered Wi-Fi module is a guess), so there is no tested fix. Connecting 3V3 also restarted the ESP32 programmer used, which dropped the loaded file, so connect power before you load the file.
 
 1. Read the chip and note which chip the programmer reports. If it is not locked, save the dump on your computer, because it is the only copy of the stock firmware, and [look at it](#look-at-a-stock-dump) before you erase anything. If it is locked, there is nothing to save, and flashing erases the stock firmware for good. The one DY-CK400A read so far, on 2026-12-27, was locked.
 2. Check the pins and levels, as in step 3 below. If `config.h` needs a change, build again. Copy `update.bin` and `manifest.json` to your ESPHome folder.
@@ -132,7 +146,7 @@ The first two only read the chip. Do not skip them: the stock firmware cannot be
 
    If the chip is locked, there is nothing to save, and writing to it erases the stock firmware for good. Stop here and decide: **every write command of this tool, `-c` alone included, then erases the whole chip without asking.**
 
-3. Check the pins. With a multimeter, check that the sensor connector's square pad reaches pin 7, and find how pin 6 drives the relay. If `config.h` needs other pins or levels (`RELAY_ON_LEVEL`, `CONTACT_OPEN_LEVEL`), change them, build again, and copy the new files to the Pi and to your ESPHome folder.
+3. Check the pins, in case your board differs from the one tested. With a multimeter, check that the sensor connector's square pad reaches pin 7, and find how pin 6 drives the relay. If `config.h` needs other pins or levels (`RELAY_ON_LEVEL`, `CONTACT_OPEN_LEVEL`), change them, build again, and copy the new files to the Pi and to your ESPHome folder.
 
 4. Erase and write:
 
@@ -167,7 +181,7 @@ python3 test/test_n76e003.py
 
 It builds the images and runs them on an emulated chip, playing the Wi-Fi module: relay and its 1 s limit, contact, confirmation, updates (the largest one and one cut off by a power loss), the watchdog and the fallback to the bootloader. About a minute.
 
-The emulator follows the datasheet, so the test cannot find what the datasheet gets wrong or what I read wrong into both. Still untested: a real chip, its flash and UART timing, brown-out, the programming steps above and every pin of the board.
+The emulator follows the datasheet, so the test cannot find what the datasheet gets wrong or what I read wrong into both. [Tested on a real board](#tested-on-a-real-board) lists what has run on a chip.
 
 ## Where the chip details come from
 

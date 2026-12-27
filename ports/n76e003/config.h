@@ -6,15 +6,13 @@
 #define PRODUCT_ID          "ck400a_io"
 #define IMAGE_MAGIC         "CK4A"
 
-/* ---- Pins. NOT VERIFIED on a board: change them here. --------------------
+/* ---- Pins, verified on one DY-CK400A (README): change them here. ---------
  * Ports 0 and 1 only. Not P0.2, P1.6 (programming), P0.6, P0.7 (UART). */
-/* Traced from a photo: P1.5 (pin 6 of the 20-pin QFN) goes to a 4.7 k
- * resistor, probably the relay driver */
+/* P1.5 (pin 6 of the N76E003AQ20) drives the relay through a 4.7 k resistor */
 #define RELAY_PORT          1
 #define RELAY_BIT           5
 #define RELAY_ON_LEVEL      1
-/* Traced from a photo, not checked with a meter: P1.0 (pin 7 of the
- * N76E003AQ20) runs straight to the sensor connector's square pad */
+/* P1.0 (pin 7) runs straight to the sensor connector's square pad */
 #define CONTACT_PORT        1
 #define CONTACT_BIT         0
 #define CONTACT_OPEN_LEVEL  1       /* pin level while the gate is open (DP 101 = 1) */
