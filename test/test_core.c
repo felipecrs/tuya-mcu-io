@@ -1048,6 +1048,14 @@ static void test_map_trial_ends(void)
     CHECK(pin_mode[0x03] == HAL_FLOAT && drives(0x00) == 0);
     send(app_rx, TCMD_DP_QUERY, "", 0);
     CHECK(reported_map(default_map + 4, 17));
+
+    /* silent on trial: the safe states are the stored map's */
+    app_reset();
+    send_map(MAP_BYTES(MAP_KEEP, 0x04, MAP_OUTPUT | MAP_SAFE_ON, 0, 0));
+    send_map(trial, sizeof trial);
+    set_dp(1, 1);
+    app_run(SILENCE_TIMEOUT_MS);
+    CHECK(drives(0x04) == 1 && pin_mode[0x03] == HAL_FLOAT);
 }
 
 /* Lose power at every flash operation of storing a map */

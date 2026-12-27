@@ -360,10 +360,12 @@ void app_tick(void)
         hal_restart(0);
 
     if (silence_ms < SILENCE_TIMEOUT_MS && ++silence_ms == SILENCE_TIMEOUT_MS) {
+        if (map[0] == MAP_TRY)
+            reload();                   /* the safe states are the stored map's */
         for (i = 0; i < pins; i++) {
             if (!(FLAGS(i) & MAP_OUTPUT))
                 continue;
-            set_output(i, map[0] == MAP_KEEP && (FLAGS(i) & MAP_SAFE_ON));
+            set_output(i, (FLAGS(i) & MAP_SAFE_ON) != 0);
             report(dp_of(i), value[i]);
         }
     }

@@ -75,10 +75,10 @@ The map doesn't cover the bootloader. The DY-CK400A build's drives P1.5 low and 
 | **Pin mode** | **Input**, **Input with pull-up**, **Output high** (push-pull) or **Output low** (open drain, it only ever pulls to ground) |
 | **Pin state** | **High** or **Low** for an input, **Driven high** or **Driven low** while an output is on. **Held low by the board** (or high) when something else wins and the MCU lets go |
 
-An output is on for 1 s, then **Pin mode** goes back to **Input**. The MCU enforces the limit: on trial no output stays on for more than 2 s, and the pin is let go when it is off. While a pin is picked, your own entities on datapoints 1 and 101 show that pin.
+An output is on for 1 s, then **Pin mode** goes back to **Input**. A pin that something else holds keeps its mode, so that **Pin state** can say so: pick **Input** to read it. The MCU enforces the limit: on trial no output stays on for more than 2 s, and the pin is let go when it is off. While a pin is picked, your own entities on datapoints 1 and 101 show that pin. On firmware without the pin map it drives nothing, because it switches datapoint 1 on only after the MCU reports the trial back.
 
 Watch a pin with the pull-up before you drive it. A pin that reads low then is held by something, so don't drive it high. **Output high** is the riskier of the two, because it sources current.
 
-The web page has no password, so anyone on your network can drive pins while the finder is there. Remove it once `pin_map` is written, or add [`auth`](https://esphome.io/components/web_server/) to `web_server:` in your config.
+The web page has no password, and it serves every entity of the device, not only the finder's. While it is there, anyone on your network can drive pins, switch your outputs (a gate relay too) or start an MCU update, even with [API encryption](https://esphome.io/components/api/#configuration-variables), which covers only the native API. Remove the finder once `pin_map` is written, or add [`auth`](https://esphome.io/components/web_server/) to `web_server:` in your config.
 
 Later ideas, not built: an adopt button through [`dashboard_import`](https://esphome.io/guides/creators/), and adding this finder to ESPHome-Kickstart, its long-term home.

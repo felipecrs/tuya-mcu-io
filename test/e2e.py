@@ -2,7 +2,9 @@
 """ESPHome (host platform) <-> pty <-> simulated MCU, driven over the native
 API as Home Assistant drives it. Run by test.sh.
 
-  e2e.py ESPHOME_PROGRAM
+  e2e.py ESPHOME_PROGRAM                  the whole scenario
+  e2e.py --empty-map ESPHOME_PROGRAM      one built with an empty pin_map
+  e2e.py --old-mcu TTY                    an MCU without the pin map, for the scenario
 """
 import asyncio
 import os
@@ -137,6 +139,55 @@ async def mcu(*args):
 
 async def esphome(program, log):
     return await Process("esp", r"\[[IWE]\]\[tuya_mcu_dfu|MCU restarted").start(program, log=BUILD / log)
+
+
+def old_mcu(tty):
+    """A Tuya MCU without the pin map, stock or an earlier release of this
+    firmware: datapoint 1 is its relay, and datapoint 200 means nothing to it"""
+    fd = os.open(tty, os.O_RDWR | os.O_NOCTTY)
+    data = bytearray()
+
+    def send(cmd, payload=b""):
+        frame = bytes([0x55, 0xAA, 0x03, cmd, 0, len(payload)]) + payload
+        os.write(fd, frame + bytes([sum(frame) % 256]))
+
+    while True:
+        data += os.read(fd, 256)
+        while len(data) > 6 and len(data) >= 7 + (data[4] << 8 | data[5]):
+            end = 6 + (data[4] << 8 | data[5])
+            cmd, payload = data[3], bytes(data[6:end])
+            del data[:end + 1]
+            if cmd == 0x00:
+                send(0x00, b"\x01")
+            elif cmd == 0x01:
+                send(0x01, b'{"p":"ck400a_io","v":"1.0.0","m":0}')
+            elif cmd == 0x02:
+                send(0x02)
+                send(0x03)
+            elif cmd == 0x03:
+                send(0x03)
+            elif cmd == 0x06:
+                print(f"deliver {payload.hex()}", flush=True)
+            if cmd in (0x06, 0x08):                     # datapoints 1 and 101, off
+                send(0x07, bytes([1, 1, 0, 1, 0]))
+                send(0x07, bytes([101, 1, 0, 1, 1]))
+
+
+async def empty_map(program, processes):
+    """pin-map.yaml with an empty pin_map, as dy-ck400a.yaml leaves it"""
+    step("an empty pin_map is not sent: the MCU keeps its own map")
+    FLASH.unlink(missing_ok=True)
+    sim = processes["sim"] = await mcu("--install", str(BUILD / "app-1.0.0.bin"))
+    await sim.expect("APP 1.0.0 running")
+    sim.send("pin 10 1")                                # so that a report shows
+    home = Home()
+    processes["esp"] = await esphome(program, "esphome-empty-map.log")
+    await home.connect()
+    await home.wait("Input 1", is_on, 30)               # the MCU has reported
+    await asyncio.sleep(3)                              # time to answer it
+    assert "MAP stored" not in sim.lines
+    assert not any("released" in line for line in sim.lines)
+    print("  nothing stored, no pin let go")
 
 
 async def scenario(program, processes):
@@ -326,8 +377,27 @@ async def scenario(program, processes):
     assert 18 < elapsed < 40
     await sim.expect("pin 02 high", 5)              # its safe state is "on"
 
+    step("an MCU without the pin map: the finder never drives datapoint 1")
+    await sim.kill()
+    await home.client.disconnect(force=True)
+    sim = processes["sim"] = await Process("mcu", r"deliver").start(
+        sys.executable, __file__, "--old-mcu", MCU_TTY)
+    processes["esp"] = await esphome(program, "esphome-old-mcu.log")
+    home = Home()
+    await home.connect()
+    await home.wait("Input 1", is_on, 30)           # this MCU's, so it has reported
+    await asyncio.sleep(2)                          # the switches restore their state first
+    seen = len(sim.lines)
+    home.select("Pin", "P1.3")
+    home.select("Pin mode", "Output high")
+    await asyncio.sleep(3)
+    sent = sim.lines[seen:]
+    assert "deliver c8000005811301000a" in sent     # the trial reached it
+    assert not any(line.startswith("deliver 01") for line in sent)
+    print("  it ignores the trial, and nothing switched datapoint 1")
 
-async def main(program):
+
+async def main(run, program):
     links = [Path(ESP_TTY), Path(MCU_TTY)]
     for link in links:
         link.unlink(missing_ok=True)
@@ -338,7 +408,7 @@ async def main(program):
             await asyncio.sleep(0.05)
         # hold both ends open: socat quits when one closes, and both sides restart
         held = [os.open(link, os.O_RDWR | os.O_NOCTTY) for link in links]
-        await scenario(program, processes)
+        await run(program, processes)
         print("\nPASS")
     except BaseException:
         for name, process in processes.items():
@@ -355,4 +425,9 @@ async def main(program):
 
 
 if __name__ == "__main__":
-    asyncio.run(main(sys.argv[1]))
+    if sys.argv[1] == "--old-mcu":
+        old_mcu(sys.argv[2])
+    elif sys.argv[1] == "--empty-map":
+        asyncio.run(main(empty_map, sys.argv[2]))
+    else:
+        asyncio.run(main(scenario, sys.argv[1]))

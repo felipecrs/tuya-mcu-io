@@ -127,7 +127,7 @@ An 8051 port has to use SDCC's small memory model, with `#define LINK_DATA_MEM _
 - After an update is cut off, ESPHome keeps showing the old version until it restarts, although the MCU is in its bootloader. Install still works.
 - A release that passes its trial is trusted from then on. If it hangs later, or works except that it ignores `0x0A`, replacing it takes a programmer.
 - A release that the module never gets through to, for example because ESPHome isn't running yet, ends up in the bootloader after three timeouts with every output off. Install it again once the module is there.
-- While the MCU is in its bootloader every output is off, including one whose safe state is on. The DY-CK400A's bootloader reports only datapoint 1 off.
+- While the MCU is in its bootloader no safe state applies, not even "on". The DY-CK400A's bootloader holds the relay off and reports only datapoint 1 off. The universal bootloader knows no pins and leaves them all floating, so the board's own resistors decide what a relay does.
 - An image built for another target replaces the application before the bootloader rejects it. `chip_family` in the ESPHome config makes ESPHome refuse the wrong manifest first.
 - Images are checked for corruption and for the target they were built for. They are not signed.
 

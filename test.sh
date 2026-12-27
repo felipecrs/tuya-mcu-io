@@ -23,8 +23,16 @@ echo "== build the simulated MCU, its images and ESPHome ($ESPHOME)"
 gcc $CFLAGS -D_DEFAULT_SOURCE sim/sim.c core/*.c -o build/mcu_sim
 python3 tools/mkimage.py sim/config.h 1.0.0 build/app-1.0.0.bin
 python3 tools/mkimage.py sim/config.h 1.1.0 build/app-1.1.0.bin --manifest build/manifest.json
-uvx --from "$ESPHOME" esphome compile esphome/host.yaml > build/compile.log 2>&1 ||
-  { tail -30 build/compile.log; exit 1; }
+compile() {                             # any -s KEY VALUE for host.yaml
+  uvx --from "$ESPHOME" esphome "$@" compile esphome/host.yaml > build/compile.log 2>&1 ||
+    { tail -30 build/compile.log; exit 1; }
+}
+e2e() {
+  uv run -q --no-project --with "$ESPHOME" python test/e2e.py "$@" \
+    "$ESPHOME_DATA_DIR/build/tuya-mcu-io-host/.pioenvs/tuya-mcu-io-host/program"
+}
 
-uv run -q --no-project --with "$ESPHOME" python test/e2e.py \
-  "$ESPHOME_DATA_DIR/build/tuya-mcu-io-host/.pioenvs/tuya-mcu-io-host/program"
+compile
+e2e
+compile -s pin_map ""                   # as dy-ck400a.yaml leaves it
+e2e --empty-map

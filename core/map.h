@@ -13,7 +13,8 @@
 #define MAP_CORRUPT     0x00    /* reported: the stored map does not check out */
 #define MAP_KEEP        0x01    /* stored in flash, or built in */
 /* RAM only; outputs limited to TRY_MAX_ON_MS, and driving only while on. With
- * no pins, or at tuya:'s next product query, the stored map is back */
+ * no pins, at tuya:'s next product query, or when the module goes silent, the
+ * stored map is back */
 #define MAP_TRY         0x81
 #define MAP_REFUSED     0xEE    /* reported: the map just sent was not taken */
 

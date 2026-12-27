@@ -2,7 +2,9 @@
 # module's web page or Home Assistant. Modelled on ESPHome-Kickstart's pin
 # scanner. Read docs/pin-map.md first ("What a wrong map can do") and
 # disconnect what the board drives. Add it beside universal.yaml, and remove it
-# once pin_map is written: the web page has no password.
+# once pin_map is written: the web page has no password and serves every entity,
+# so anyone on your network can also switch your outputs or start an MCU update,
+# even with API encryption.
 web_server:
   version: 3
 
@@ -13,6 +15,9 @@ globals:
   # millis() when the MCU said it is driving the pin, 0 when it is not
   - id: finder_driven
     type: uint32_t
+  # An output trial the MCU has yet to report back
+  - id: finder_map
+    type: std::vector<uint8_t>
 
 select:
   # Picking a pin lets go of the one before; None returns to the MCU's own map
@@ -35,7 +40,8 @@ select:
             id(tuya_mcu).set_raw_datapoint_value(200, {0x81});
           }
           id(finder_mode).make_call().set_option("Input").perform();
-  # An output is on for 1 s, then the pin is an input again
+  # An output is on for 1 s, then the mode goes back to Input. A held pin keeps the
+  # mode, so that Pin state can say so
   - platform: template
     id: finder_mode
     name: Pin mode
@@ -52,10 +58,12 @@ select:
           // Flags of docs/pin-map.md. "Output low" is open drain: it can only pull to ground
           const uint8_t flags = x == "Output high" ? 0x01 : x == "Output low" ? 0x07
                                 : x == "Input with pull-up" ? 0x04 : 0x00;
+          const std::vector<uint8_t> map{0x81, pin, flags, 0, static_cast<uint8_t>(out ? 10 : 0)};
           id(finder_driven) = 0;
-          id(tuya_mcu).set_raw_datapoint_value(200, {0x81, pin, flags, 0, static_cast<uint8_t>(out ? 10 : 0)});
-          if (out)
-            id(tuya_mcu).force_set_boolean_datapoint_value(1, true);
+          // Datapoint 1 goes on only once the MCU reports this trial back: firmware
+          // without the pin map would take it for its own output
+          id(finder_map) = out ? map : std::vector<uint8_t>{};
+          id(tuya_mcu).force_set_raw_datapoint_value(200, map);
 
 text_sensor:
   - platform: template
@@ -91,10 +99,16 @@ tuya:
                 id(finder_mode).make_call().set_option("Input").perform();
               id(finder_driven) = 0;
             }
-    # The MCU restarted and runs its stored map again
     - sensor_datapoint: 200
       datapoint_type: raw
       then:
         - lambda: |-
-            if (id(finder_on) && !x.empty() && x[0] == 0x01)
+            if (!id(finder_on))
+              return;
+            if (!id(finder_map).empty() && x == id(finder_map)) {  // on trial: drive it
+              id(finder_map).clear();
+              id(tuya_mcu).force_set_boolean_datapoint_value(1, true);
+            } else if (!x.empty() && x[0] == 0x01) {
+              // The MCU restarted and runs its stored map again
               id(finder_pin).make_call().set_option("None").perform();
+            }
