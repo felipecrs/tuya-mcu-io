@@ -57,7 +57,7 @@ It tests the core in C, then builds ESPHome for its [`host` platform](https://es
 
 ## ESPHome version
 
-The update entity needs ESPHome 2026.12 or newer, and `test.sh` uses 2026.12.2. `tuya_mcu_dfu` doesn't build there as published, because [esphome#22291](https://github.com/esphome/esphome/pull/22291) split the `tuya` component, so this repository carries [a patched copy](esphome/components/tuya_mcu_dfu/) until upstream does.
+The update entity needs ESPHome 2026.12 or newer, and `test.sh` uses 2026.12.2. [CI](.github/workflows/ci.yml) also runs it and builds the DY-CK400A package daily with the latest ESPHome release and the `dev` branch. `tuya_mcu_dfu` doesn't build there as published, because [esphome#22291](https://github.com/esphome/esphome/pull/22291) split the `tuya` component, so this repository carries [a patched copy](esphome/components/tuya_mcu_dfu/) until upstream does.
 
 ## Porting to a chip
 

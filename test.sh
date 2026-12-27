@@ -6,8 +6,9 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-# The newest release the whole test has passed on
-ESPHOME=esphome==${ESPHOME_VERSION:-2026.12.2}
+# The newest release the whole test has passed on. ESPHOME_SPEC replaces it with
+# any pip requirement (CI passes the latest release and the dev branch)
+ESPHOME=${ESPHOME_SPEC:-esphome==${ESPHOME_VERSION:-2026.12.2}}
 # ESPHome's build tree, on the Linux filesystem: far faster than /mnt/...
 export ESPHOME_DATA_DIR=${ESPHOME_DATA_DIR:-$HOME/.cache/tuya-mcu-io}
 CFLAGS="-std=c99 -Wall -Wextra -Werror -pedantic -O2 -Icore -Isim"

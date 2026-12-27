@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+  # A new ESPHome release or dev change that breaks this shows up by itself.
+  # GitHub turns schedules off after 60 days without a push.
+  schedule:
+    - cron: "41 5 * * *"
+
+permissions:
+  contents: read
+
+# Ubuntu 26.04 for SDCC 4.5.0, the version the port was checked with
+jobs:
+  test:
+    name: Tests (ESPHome ${{ matrix.esphome }})
+    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        esphome: [latest, dev]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+      - run: sudo apt-get update && sudo apt-get install -y libssl-dev socat
+      - run: ./test.sh
+        env:
+          ESPHOME_SPEC: ${{ matrix.esphome == 'dev' && 'git+https://github.com/esphome/esphome@dev' || 'esphome' }}
+
+  port:
+    name: N76E003 port on the emulator
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - run: sudo apt-get update && sudo apt-get install -y sdcc
+      - run: python3 test/test_n76e003.py
+
+  package:
+    name: DY-CK400A package (ESPHome ${{ matrix.version }})
+    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [latest, dev]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - run: sudo apt-get update && sudo apt-get install -y sdcc
+      # the package's update entity bundles the MCU image
+      - run: ./ports/n76e003/build.sh 1.0.0
+      # compiles, which `esphome config` alone would not: a C++ API change
+      # like esphome#22291 only fails there
+      - uses: esphome/build-action@1ea591a88df2ba3f54cdb205620eefea29400d2e  # v8.2.0
+        with:
+          yaml-file: test/dy-ck400a.yaml
+          version: ${{ matrix.version }}
