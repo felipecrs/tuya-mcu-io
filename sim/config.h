@@ -6,13 +6,16 @@
 /* 4 characters: the bootloader rejects images built for another target */
 #define IMAGE_MAGIC         "TSIM"
 
-/* Pin map. Output n (from 1) is datapoint n, input n is datapoint 100 + n */
-#define NUM_OUTPUTS         3
-#define NUM_INPUTS          1
-
-/* Failsafes, per output */
-#define OUTPUT_MAX_ON_MS    {0, 3000, 0}    /* 0 = no limit */
-#define OUTPUT_SAFE_STATE   {0, 0, 1}       /* set when the module goes silent */
+#define NUM_OUTPUTS         3       /* what the bootloader reports off */
+#define MAP_PINS_MAX        8
+#define TRY_MAX_ON_MS       2000
+/* The pin map until another is sent: three outputs (the second with 3 s at
+ * most, the third on while the module is silent) and an input */
+#define DEFAULT_PIN_MAP     { MAP_KEEP, \
+    0x00, MAP_OUTPUT, 0, 0, \
+    0x01, MAP_OUTPUT, 0, 30, \
+    0x02, MAP_OUTPUT | MAP_SAFE_ON, 0, 0, \
+    0x10, 0, 0, 0 }
 /* The module sends a heartbeat every 15 s */
 #define SILENCE_TIMEOUT_MS  35000
 
@@ -25,7 +28,8 @@
 #define CONFIRM_TIMEOUT_MS  20000
 #define CONFIRM_AFTER_MS    3000
 
-/* Flash for the image; the next page holds the validity record */
+/* Flash for the image; the next page holds the validity record. The region's
+ * last page holds the pin map */
 #define APP_REGION_SIZE     16384
 #define FLASH_PAGE_SIZE     1024
 

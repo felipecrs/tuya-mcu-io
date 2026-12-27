@@ -5,11 +5,22 @@ substitutions:
   name: tuya-mcu-io-host
   uart_port: /tmp/tuya-mcu-io-esp
   mcu_manifest: ../build/manifest.json
+  # sim/config.h's default map, and a fourth output: open drain on P1.3, on = low
+  pin_map: >-
+    0x00, 0x01, 0, 0,  0x01, 0x01, 0, 30,  0x02, 0x09, 0, 0,
+    0x10, 0x00, 0, 0,  0x13, 0x07, 0, 0
+
+packages:
+  pin_map: !include ../pin-map.yaml
+  finder: !include ../pin-finder.yaml
 
 esphome:
   name: ${name}
 
 host:
+
+# pin-finder.yaml's page: ESPHome has no web server on the host platform
+web_server: !remove
 
 external_components:
   # TODO: use https://github.com/JesseMcL/esphome_tuya_mcu_dfu once it builds with
@@ -38,6 +49,9 @@ switch:
   - platform: tuya
     name: Output 2
     switch_datapoint: 2
+  - platform: tuya
+    name: Output 4
+    switch_datapoint: 4
 
 binary_sensor:
   - platform: tuya

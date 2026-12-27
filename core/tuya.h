@@ -19,10 +19,12 @@
 #define TCMD_OTA_START      0x0A
 #define TCMD_OTA_DATA       0x0B
 
+#define DPT_RAW             0x00
 #define DPT_BOOL            0x01
 
 /* Output n (from 0) is datapoint DP_OUTPUT_FIRST + n, same for inputs */
 #define DP_OUTPUT_FIRST     1
 #define DP_INPUT_FIRST      101
+#define DP_PIN_MAP          200     /* raw, see map.h */
 
 #endif

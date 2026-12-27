@@ -8,7 +8,8 @@
  *   --cut-after  lose power once BYTES of an update are in flash
  *   --deaf       the release with this version never hears the module
  *
- * "in 1 1" / "in 1 0" on stdin sets input 1.
+ * "pin 10 1" / "pin 10 0" on stdin makes something outside hold P1.0 at that
+ * level, "pin 10 z" lets go.
  * Derived from https://github.com/JesseMcL/GL-C-301W_ESPHome (MIT), see LICENSE.
  */
 #include <fcntl.h>
@@ -24,12 +25,15 @@
 #include "app.h"
 #include "boot.h"
 #include "hal.h"
+#include "map.h"
 
 #define FLASH_SIZE (APP_REGION_SIZE + FLASH_PAGE_SIZE)
+#define PIN_COUNT  0x18                 /* ports 0 and 1 */
 
 static int tty;
 static uint8_t *flash;
-static uint8_t outputs[NUM_OUTPUTS], inputs[NUM_INPUTS];
+static uint8_t pin_mode[PIN_COUNT], latch[PIN_COUNT];
+static int8_t outside[PIN_COUNT];       /* the level held from outside, or -1 */
 static enum { MODE_BOOT, MODE_APP } mode;
 static int jump_pending;
 static long restart_pending = -1;       /* the update size, or 0 */
@@ -44,16 +48,44 @@ void hal_tx(uint8_t b)
         perror("write");
 }
 
-void hal_output_write(uint8_t i, uint8_t on)
+uint8_t hal_pin_ok(uint8_t p)
 {
-    if (outputs[i] != on)
-        printf("output %u %s\n", i + 1, on ? "on" : "off");
-    outputs[i] = on;
+    return p < PIN_COUNT && !(p & 0x08) && p != 0x06 && p != 0x07;     /* the UART */
 }
 
-uint8_t hal_input_read(uint8_t i)
+/* What the MCU drives on a pin */
+static const char *drives(uint8_t p)
 {
-    return inputs[i];
+    if (pin_mode[p] == HAL_PUSH_PULL)
+        return latch[p] ? "high" : "low";
+    return pin_mode[p] == HAL_OPEN_DRAIN && !latch[p] ? "low" : "released";
+}
+
+static void pin_set(uint8_t p, uint8_t mode_, uint8_t level)
+{
+    const char *before = drives(p);
+
+    pin_mode[p] = mode_;
+    latch[p] = level;
+    if (strcmp(before, drives(p)))
+        printf("pin %02x %s\n", p, drives(p));
+}
+
+void hal_pin_mode(uint8_t p, uint8_t m)
+{
+    pin_set(p, m, m == HAL_PULLUP ? 1 : latch[p]);
+}
+
+void hal_pin_write(uint8_t p, uint8_t level)
+{
+    pin_set(p, pin_mode[p], level != 0);
+}
+
+uint8_t hal_pin_read(uint8_t p)
+{
+    if (outside[p] >= 0)                /* stronger than the MCU */
+        return (uint8_t)outside[p];
+    return pin_mode[p] != HAL_FLOAT && latch[p];
 }
 
 void hal_restart(uint32_t update_size)
@@ -88,6 +120,8 @@ void hal_flash_write(uint32_t a, const uint8_t *p, uint16_t n)
     check_range(a, n);
     if (mode == MODE_APP && a == CONFIRM_ADDR)
         printf("APP confirmed by the module\n");
+    if (a == MAP_ADDR && mode == MODE_APP)
+        printf("MAP stored\n");
     for (i = 0; i < n; i++) {
         flash[a + i] &= p[i];           /* as flash: only an erase sets bits */
         if (a < APP_REGION_SIZE && ++written == cut_after) {
@@ -124,8 +158,8 @@ static void reset_chip(uint32_t update_size)
 {
     uint8_t i;
 
-    for (i = 0; i < NUM_OUTPUTS; i++)
-        hal_output_write(i, 0);
+    for (i = 0; i < PIN_COUNT; i++)
+        pin_set(i, HAL_FLOAT, 1);
     mode = MODE_BOOT;
     if (update_size)
         printf("BOOT update requested, %u bytes\n", (unsigned)update_size);
@@ -206,11 +240,12 @@ static uint32_t now_ms(void)
 
 static void command(const char *line)
 {
-    unsigned n, on;
+    unsigned p;
+    char level;
 
-    if (sscanf(line, "in %u %u", &n, &on) == 2 && n >= 1 && n <= NUM_INPUTS) {
-        inputs[n - 1] = on != 0;
-        printf("input %u %s\n", n, on ? "on" : "off");
+    if (sscanf(line, "pin %x %c", &p, &level) == 2 && p < PIN_COUNT &&
+        (level == '0' || level == '1' || level == 'z')) {
+        outside[p] = level == 'z' ? -1 : (int8_t)(level - '0');
     } else {
         printf("unknown command: %s\n", line);
     }
@@ -241,6 +276,7 @@ int main(int argc, char **argv)
         return 2;
     }
     setvbuf(stdout, NULL, _IOLBF, 0);
+    memset(outside, -1, sizeof outside);
     open_flash(argv[2], image);
     open_tty(argv[1]);
     last = now_ms();

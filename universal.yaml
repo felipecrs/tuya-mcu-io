@@ -1,0 +1,43 @@
+# ESPHome package for a Tuya device whose second chip is an N76E003 or
+# MS51XB9AE running this repository's universal firmware. Your config includes
+# it and adds the Wi-Fi module (esp8266:, bk72xx:, ...), the uart: to the chip,
+# Wi-Fi, the pin_map and the entities for it: see README.md.
+substitutions:
+  name: tuya-mcu
+  friendly_name: Tuya MCU
+  # build/n76e003-universal's manifest.json and update.bin, next to your config
+  mcu_manifest: manifest.json
+  # Where the tuya_mcu_dfu component comes from
+  tuya_mcu_io: github://felipecrs/tuya-mcu-io@master
+
+packages:
+  pin_map: !include pin-map.yaml
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  min_version: 2026.12.0
+
+# The MCU is on the serial port, so no logging over it
+logger:
+  baud_rate: 0
+
+api:
+
+ota:
+  - platform: esphome
+    id: ota_esphome
+
+external_components:
+  # TODO: use https://github.com/JesseMcL/esphome_tuya_mcu_dfu once it builds with
+  # ESPHome 2026.12, see esphome/components/tuya_mcu_dfu/README.md
+  - source: ${tuya_mcu_io}
+    components: [tuya_mcu_dfu]
+
+update:
+  - platform: tuya_mcu_dfu
+    id: mcu_firmware
+    name: MCU firmware
+    source: ${mcu_manifest}
+    # refuses a manifest built for another board (IMAGE_MAGIC in config.h)
+    chip_family: N76U

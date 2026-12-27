@@ -11,9 +11,11 @@
 #include "app.h"
 #include "boot.h"
 #include "hal.h"
+#include "map.h"
 #include "tuya.h"
 
 #define FLASH_SIZE (APP_REGION_SIZE + FLASH_PAGE_SIZE)
+#define PIN_COUNT  0x18
 #define CHECK(c) \
     do { \
         if (!(c)) { \
@@ -26,7 +28,8 @@
 static uint8_t tx[4096];
 static size_t txn;
 static uint8_t flash[FLASH_SIZE];
-static uint8_t gpio[NUM_OUTPUTS], pins[NUM_INPUTS];
+static uint8_t pin_mode[PIN_COUNT], latch[PIN_COUNT];
+static int outside[PIN_COUNT];          /* the level held from outside, or -1 */
 static int jumps, restarts;
 static long reads;
 static uint32_t update_size;
@@ -40,8 +43,39 @@ void hal_tx(uint8_t b)
     tx[txn++] = b;
 }
 
-void hal_output_write(uint8_t i, uint8_t on) { gpio[i] = on; }
-uint8_t hal_input_read(uint8_t i) { return pins[i]; }
+uint8_t hal_pin_ok(uint8_t p) { return p < PIN_COUNT && !(p & 0x08) && p != 0x06 && p != 0x07; }
+void hal_pin_mode(uint8_t p, uint8_t m)
+{
+    CHECK(hal_pin_ok(p));
+    pin_mode[p] = m;
+    if (m == HAL_PULLUP)
+        latch[p] = 1;
+}
+void hal_pin_write(uint8_t p, uint8_t level) { CHECK(hal_pin_ok(p)); latch[p] = level; }
+uint8_t hal_pin_read(uint8_t p)
+{
+    if (outside[p] >= 0)
+        return (uint8_t)outside[p];
+    return pin_mode[p] != HAL_FLOAT && latch[p];
+}
+/* What the MCU drives: 1 high, 0 low, -1 nothing */
+static int drives(uint8_t p)
+{
+    if (pin_mode[p] == HAL_PUSH_PULL)
+        return latch[p];
+    return pin_mode[p] == HAL_OPEN_DRAIN && !latch[p] ? 0 : -1;
+}
+/* As a reset leaves the pins */
+static void pins_reset(void)
+{
+    int p;
+
+    for (p = 0; p < PIN_COUNT; p++) {
+        pin_mode[p] = HAL_FLOAT;
+        latch[p] = 1;
+        outside[p] = -1;
+    }
+}
 void hal_restart(uint32_t size) { update_size = size; restarts++; }
 void hal_jump_app(void) { jumps++; }
 uint8_t hal_flash_read(uint32_t a) { CHECK(a < FLASH_SIZE); reads++; return flash[a]; }
@@ -161,7 +195,7 @@ static int dp_report(uint8_t dp, uint8_t on)
 /* a release that is past its trial */
 static void app_reset(void)
 {
-    memset(pins, 0, sizeof pins);
+    pins_reset();
     memset(flash, 0xFF, sizeof flash);
     flash[CONFIRM_ADDR] = 0;
     update_size = 0;
@@ -169,6 +203,15 @@ static void app_reset(void)
     app_init("1.0.0");
     txn = 0;
 }
+
+/* The default map of sim/config.h, as reported */
+static const uint8_t default_map[] = {200, DPT_RAW, 0, 17, MAP_KEEP,
+    0x00, MAP_OUTPUT, 0, 0,  0x01, MAP_OUTPUT, 0, 30,
+    0x02, MAP_OUTPUT | MAP_SAFE_ON, 0, 0,  0x10, 0, 0, 0};
+
+/* The level of output n (from 0) of the default map */
+#define GPIO(n)     (drives(n) == 1)
+#define CONTACT     outside[0x10]
 
 static void test_handshake(void)
 {
@@ -188,6 +231,7 @@ static void test_handshake(void)
     CHECK(is(0, TCMD_WIFI_STATE, "", 0));
     send(app_rx, TCMD_DP_QUERY, "", 0);
     CHECK(is(0, TCMD_DP_REPORT, all_off, sizeof all_off));
+    CHECK(is(1, TCMD_DP_REPORT, default_map, sizeof default_map));
 }
 
 static void test_outputs_and_inputs(void)
@@ -196,27 +240,27 @@ static void test_outputs_and_inputs(void)
 
     app_reset();
     send(app_rx, TCMD_DP_DELIVER, both_on, sizeof both_on);     /* two in one frame */
-    CHECK(gpio[0] == 1 && gpio[1] == 1);
+    CHECK(GPIO(0) == 1 && GPIO(1) == 1);
     set_dp(2, 0);
     set_dp(1, 1);
-    CHECK(gpio[0] == 1 && dp_report(1, 1));
+    CHECK(GPIO(0) == 1 && dp_report(1, 1));
     set_dp(1, 0);
-    CHECK(gpio[0] == 0 && dp_report(1, 0));
-    set_dp(NUM_OUTPUTS + 1, 1);             /* unknown: still answered */
+    CHECK(GPIO(0) == 0 && dp_report(1, 0));
+    set_dp(4, 1);                           /* unknown: still answered */
     CHECK(frame(0, TCMD_DP_REPORT, NULL));
 
     txn = 0;
-    pins[0] = 1;
+    CONTACT = 1;
     app_run(DEBOUNCE_MS - 1);
-    pins[0] = 0;                            /* a glitch: counting starts over */
+    CONTACT = 0;                            /* a glitch: counting starts over */
     app_run(1);
-    pins[0] = 1;
+    CONTACT = 1;
     app_run(DEBOUNCE_MS - 1);
     CHECK(txn == 0);
     app_run(1);
     CHECK(dp_report(101, 1));
 
-    pins[0] = 1;                            /* already active at start */
+    CONTACT = 1;                            /* already active at start */
     app_init("1.0.0");
     send(app_rx, TCMD_DP_QUERY, "", 0);
     CHECK(frame(0, TCMD_DP_REPORT, NULL) && frame(0, TCMD_DP_REPORT, NULL)[19] == 1);
@@ -232,12 +276,12 @@ static void test_bad_datapoints(void)
 
     app_reset();
     send(app_rx, TCMD_DP_DELIVER, value_type, sizeof value_type);
-    CHECK(gpio[0] == 0 && frame(0, TCMD_DP_REPORT, NULL));
+    CHECK(GPIO(0) == 0 && frame(0, TCMD_DP_REPORT, NULL));
     send(app_rx, TCMD_DP_DELIVER, two_bytes, sizeof two_bytes);
-    CHECK(gpio[0] == 0 && frame(0, TCMD_DP_REPORT, NULL));
+    CHECK(GPIO(0) == 0 && frame(0, TCMD_DP_REPORT, NULL));
     set_dp(1, 1);                           /* leaves a 1 where the value would be */
     send(app_rx, TCMD_DP_DELIVER, cut_short, sizeof cut_short);
-    CHECK(gpio[1] == 0 && frame(0, TCMD_DP_REPORT, NULL));
+    CHECK(GPIO(1) == 0 && frame(0, TCMD_DP_REPORT, NULL));
     send(app_rx, TCMD_DP_DELIVER, huge_len, sizeof huge_len);
     CHECK(frame(0, TCMD_DP_REPORT, NULL));
 }
@@ -250,12 +294,12 @@ static void test_max_on_time(void)
     set_dp(2, 1);                           /* must not extend it */
     txn = 0;
     app_run(999);
-    CHECK(gpio[1] == 1 && txn == 0);
+    CHECK(GPIO(1) == 1 && txn == 0);
     app_run(1);
-    CHECK(gpio[1] == 0 && dp_report(2, 0));
+    CHECK(GPIO(1) == 0 && dp_report(2, 0));
     set_dp(2, 1);                           /* a new period */
     app_run(2999);
-    CHECK(gpio[1] == 1);
+    CHECK(GPIO(1) == 1);
 }
 
 static void test_silent_module(void)
@@ -268,13 +312,13 @@ static void test_silent_module(void)
         app_run(15000);
         heartbeat();
     }
-    CHECK(gpio[0] == 1);
+    CHECK(GPIO(0) == 1);
     txn = 0;
     app_run(SILENCE_TIMEOUT_MS - 1);
-    CHECK(gpio[0] == 1 && gpio[2] == 0 && txn == 0);
+    CHECK(GPIO(0) == 1 && GPIO(2) == 0 && txn == 0);
     app_run(1);
-    CHECK(gpio[0] == 0 && dp_report(1, 0));
-    CHECK(gpio[2] == 1 && is(2, TCMD_DP_REPORT, "\x03\x01\x00\x01\x01", 5));    /* safe state "on" */
+    CHECK(GPIO(0) == 0 && dp_report(1, 0));
+    CHECK(GPIO(2) == 1 && is(2, TCMD_DP_REPORT, "\x03\x01\x00\x01\x01", 5));    /* safe state "on" */
     txn = 0;
     app_run(100000);
     CHECK(txn == 0);                        /* applied once */
@@ -304,7 +348,7 @@ static void test_bad_input(void)
     heartbeat();
     CHECK(frame(0, TCMD_HEARTBEAT, NULL));
     send(app_rx, TCMD_DP_DELIVER, big, sizeof big);     /* too long to keep */
-    CHECK(txn == 0 && gpio[0] == 0);
+    CHECK(txn == 0 && GPIO(0) == 0);
     heartbeat();
     CHECK(frame(0, TCMD_HEARTBEAT, NULL));
 
@@ -336,9 +380,9 @@ static void test_app_starts_update(void)
     send_start(app_rx, APP_REGION_SIZE + 1);
     send(app_rx, TCMD_OTA_DATA, "\x00\x00\x13\x88", 4);    /* ignored, but leaves 5000 behind */
     send(app_rx, TCMD_OTA_START, "\x00\x00", 2);             /* too short to hold a size */
-    CHECK(restarts == 0 && gpio[0] == 1);
+    CHECK(restarts == 0 && GPIO(0) == 1);
     send_start(app_rx, 5000);
-    CHECK(restarts == 1 && update_size == 5000 && gpio[0] == 0);
+    CHECK(restarts == 1 && update_size == 5000 && GPIO(0) == 0);
 }
 
 /* A new release restarts until the module gets through. It is trusted once it
@@ -387,7 +431,7 @@ static void test_app_trial(void)
 
 /* ---- bootloader ------------------------------------------------------ */
 typedef struct {
-    uint8_t data[8192];
+    uint8_t data[APP_REGION_SIZE];
     uint32_t len;
 } image_t;
 
@@ -716,8 +760,280 @@ static void test_boot_power_cut(void)
     CHECK(rescued > (long)new_img.len);
 }
 
+/* ---- the pin map ------------------------------------------------------ */
+static const uint8_t two_pins[] = {MAP_KEEP,
+    0x13, MAP_OUTPUT | MAP_ACTIVE_LOW | MAP_PULL, 0, 0,     /* open drain, on = low */
+    0x11, MAP_PULL, 0, 0};
+
+static void send_map(const uint8_t *m, uint8_t n)
+{
+    uint8_t p[4 + 255] = {DP_PIN_MAP, DPT_RAW, 0, n};
+
+    memcpy(p + 4, m, n);
+    send(app_rx, TCMD_DP_DELIVER, p, (uint16_t)(4 + n));
+}
+
+/* 1 if one of the reports since send() carries this map */
+static int reported_map(const uint8_t *m, uint8_t n)
+{
+    const uint8_t *p;
+    uint16_t len;
+    int i;
+
+    for (i = 0; (p = frame(i, TCMD_DP_REPORT, &len)); i++)
+        if (len == 4 + n && p[0] == DP_PIN_MAP && p[1] == DPT_RAW && !memcmp(p + 4, m, n))
+            return 1;
+    return 0;
+}
+
+/* The MCU starting over with the flash it has */
+static void power_cycle(void)
+{
+    pins_reset();
+    app_init("1.0.0");
+    txn = 0;
+}
+
+static int all_released(void)
+{
+    uint8_t p;
+
+    for (p = 0; p < PIN_COUNT; p++)
+        if (pin_mode[p] != HAL_FLOAT)
+            return 0;
+    return 1;
+}
+
+/* The map page as map.c should leave it */
+static void write_record(const uint8_t *m, uint8_t n)
+{
+    uint8_t *page = flash + MAP_ADDR;
+    uint16_t crc;
+
+    memset(page, 0xFF, FLASH_PAGE_SIZE);
+    page[0] = n;
+    memcpy(page + 1, m, n);
+    crc = crc16(page, n + 1u);
+    page[1 + n] = (uint8_t)crc;
+    page[2 + n] = (uint8_t)(crc >> 8);
+}
+
+#define MAP_BYTES(...)  (const uint8_t[]){__VA_ARGS__}, sizeof (const uint8_t[]){__VA_ARGS__}
+#define VALID(...)      map_valid(MAP_BYTES(__VA_ARGS__))
+
+static void test_map_validation(void)
+{
+    static const uint8_t pin[] = {0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x10, 0x11, 0x12};
+    uint8_t m[1 + 4 * sizeof pin] = {MAP_KEEP};
+    size_t i;
+
+    CHECK(VALID(MAP_KEEP));                             /* no pins */
+    CHECK(VALID(MAP_TRY, 0x10, MAP_PULL, 0, 0));
+    CHECK(!map_valid(two_pins, 0));
+    CHECK(!VALID(MAP_CORRUPT));                         /* only the MCU says these */
+    CHECK(!VALID(MAP_REFUSED));
+    CHECK(!VALID(MAP_KEEP, 0x00, MAP_OUTPUT, 0));       /* cut short */
+    CHECK(!VALID(MAP_KEEP, 0x06, MAP_OUTPUT, 0, 0));    /* the UART */
+    CHECK(!VALID(MAP_KEEP, 0x07, 0, 0, 0));
+    CHECK(!VALID(MAP_KEEP, 0x08, MAP_OUTPUT, 0, 0));    /* no such pin */
+    CHECK(!VALID(MAP_KEEP, 0x25, 0, 0, 0));
+    CHECK(!VALID(MAP_KEEP, 0x00, MAP_OUTPUT, 0, 0, 0x00, 0, 0, 0));     /* twice */
+    CHECK(!VALID(MAP_KEEP, 0x00, 0x11, 0, 0));          /* unknown flag */
+    CHECK(!VALID(MAP_KEEP, 0x00, MAP_SAFE_ON, 0, 0));   /* input with a safe state */
+    CHECK(!VALID(MAP_KEEP, 0x00, 0, 0, 1));             /* input with an on-time */
+
+    for (i = 0; i < sizeof pin; i++)
+        m[1 + 4 * i] = pin[i];
+    CHECK(map_valid(m, 1 + 4 * MAP_PINS_MAX));
+    CHECK(!map_valid(m, sizeof m));                     /* one pin too many */
+}
+
+static void test_map_set(void)
+{
+    static const uint8_t old_off[] = {1, DPT_BOOL, 0, 1, 0, 2, DPT_BOOL, 0, 1, 0, 3, DPT_BOOL, 0, 1, 0};
+
+    app_reset();
+    set_dp(1, 1);
+    send_map(two_pins, sizeof two_pins);
+    /* the old outputs off first, and said so, and every old pin let go */
+    CHECK(is(0, TCMD_DP_REPORT, old_off, sizeof old_off));
+    CHECK(pin_mode[0x00] == HAL_FLOAT && pin_mode[0x01] == HAL_FLOAT &&
+          pin_mode[0x02] == HAL_FLOAT && pin_mode[0x10] == HAL_FLOAT);
+    /* then the new ones: the output off, the pulled up input already active */
+    CHECK(is(1, TCMD_DP_REPORT, "\x01\x01\x00\x01\x00\x65\x01\x00\x01\x01", 10));
+    CHECK(reported_map(two_pins, sizeof two_pins));
+    CHECK(pin_mode[0x13] == HAL_OPEN_DRAIN && drives(0x13) == -1 && pin_mode[0x11] == HAL_PULLUP);
+    set_dp(1, 1);
+    CHECK(drives(0x13) == 0 && dp_report(1, 1));
+
+    flash[MAP_ADDR + 100] = 0;              /* an erase would undo this */
+    send_map(two_pins, sizeof two_pins);    /* again: nothing moves, nothing written */
+    CHECK(drives(0x13) == 0 && flash[MAP_ADDR + 100] == 0);
+    CHECK(reported_map(two_pins, sizeof two_pins));
+
+    power_cycle();                          /* stored */
+    CHECK(pin_mode[0x13] == HAL_OPEN_DRAIN && drives(0x13) == -1 && pin_mode[0x00] == HAL_FLOAT);
+
+    send_map((const uint8_t[]){MAP_KEEP}, 1);           /* no pins at all */
+    CHECK(all_released() && reported_map((const uint8_t[]){MAP_KEEP}, 1));
+    power_cycle();
+    CHECK(all_released());
+}
+
+static void test_map_refused(void)
+{
+    static const uint8_t uart[] = {MAP_KEEP, 0x06, MAP_OUTPUT, 0, 0};
+
+    app_reset();
+    set_dp(1, 1);
+    send_map(uart, sizeof uart);
+    CHECK(is(0, TCMD_DP_REPORT, "\xC8\x00\x00\x01\xEE", 5) && !frame(1, TCMD_DP_REPORT, NULL));
+    CHECK(GPIO(0) && flash[MAP_ADDR] == 0xFF);
+    send_map(uart, 0);
+    CHECK(GPIO(0) && flash[MAP_ADDR] == 0xFF);
+}
+
+static void test_map_try(void)
+{
+    static const uint8_t m[] = {MAP_TRY,
+        0x03, MAP_OUTPUT | MAP_SAFE_ON, 0, 0,   /* no limit, on when silent */
+        0x04, MAP_OUTPUT, 0, 5};                /* 0.5 s */
+
+    app_reset();
+    send_map(m, sizeof m);
+    CHECK(flash[MAP_ADDR] == 0xFF && reported_map(m, sizeof m));       /* not stored */
+    CHECK(pin_mode[0x03] == HAL_FLOAT && pin_mode[0x04] == HAL_FLOAT);  /* off drives nothing */
+    set_dp(1, 1);
+    set_dp(2, 1);
+    app_run(499);
+    CHECK(drives(0x04) == 1);
+    app_run(1);
+    CHECK(pin_mode[0x04] == HAL_FLOAT);
+    app_run(TRY_MAX_ON_MS - 501);
+    CHECK(drives(0x03) == 1);
+    app_run(1);
+    CHECK(pin_mode[0x03] == HAL_FLOAT);
+    set_dp(1, 1);
+    set_dp(1, 0);
+    CHECK(pin_mode[0x03] == HAL_FLOAT);
+    outside[0x03] = 1;                      /* nothing to contend with while off */
+    app_run(10);
+    set_dp(1, 1);
+    CHECK(drives(0x03) == 1);
+    app_run(SILENCE_TIMEOUT_MS);            /* off, whatever it asked for */
+    CHECK(pin_mode[0x03] == HAL_FLOAT);
+    power_cycle();
+    CHECK(drives(0x00) == 0 && pin_mode[0x03] == HAL_FLOAT);
+}
+
+static void test_map_corrupt(void)
+{
+    static const uint8_t uart[] = {MAP_KEEP, 0x06, MAP_OUTPUT, 0, 0};
+    static const uint8_t corrupt[] = {DP_PIN_MAP, DPT_RAW, 0, 1, MAP_CORRUPT};
+    int i;
+
+    for (i = 0; i < 4; i++) {
+        app_reset();
+        write_record(two_pins, sizeof two_pins);
+        if (i == 0)
+            flash[MAP_ADDR + 2] ^= 1;                   /* a bit flips */
+        else if (i == 1)
+            flash[MAP_ADDR] = 0x80;                     /* longer than any map */
+        else if (i == 2)
+            flash[MAP_ADDR + 1 + sizeof two_pins] ^= 1;     /* the CRC */
+        else
+            write_record(uart, sizeof uart);            /* right CRC, wrong pin */
+        power_cycle();
+        CHECK(all_released());
+        send(app_rx, TCMD_DP_QUERY, "", 0);
+        CHECK(is(0, TCMD_DP_REPORT, corrupt, sizeof corrupt));
+        set_dp(1, 1);
+        CHECK(all_released());
+    }
+    write_record(two_pins, sizeof two_pins);            /* and what a good one is */
+    power_cycle();
+    CHECK(pin_mode[0x13] == HAL_OPEN_DRAIN);
+    send_map(two_pins, sizeof two_pins);
+    send(app_rx, TCMD_DP_QUERY, "", 0);
+    CHECK(reported_map(two_pins, sizeof two_pins));
+}
+
+/* An output that something else holds at the other level */
+static void test_map_contention(void)
+{
+    app_reset();
+    set_dp(1, 1);
+    outside[0x00] = 0;
+    txn = 0;
+    app_run(2);
+    CHECK(GPIO(0) && txn == 0);
+    app_run(1);
+    CHECK(pin_mode[0x00] == HAL_FLOAT && dp_report(1, 0));
+    outside[0x00] = -1;
+    set_dp(1, 1);                           /* tried again */
+    CHECK(GPIO(0));
+
+    set_dp(1, 0);
+    outside[0x00] = 1;                      /* "off" drives too */
+    app_run(3);
+    CHECK(pin_mode[0x00] == HAL_FLOAT);
+
+    send_map(two_pins, sizeof two_pins);    /* open drain */
+    outside[0x13] = 0;
+    app_run(10);
+    outside[0x13] = 1;
+    app_run(10);
+    CHECK(pin_mode[0x13] == HAL_OPEN_DRAIN);            /* off: it drives nothing */
+    set_dp(1, 1);
+    txn = 0;
+    app_run(3);
+    CHECK(pin_mode[0x13] == HAL_FLOAT && dp_report(1, 0));
+}
+
+/* Lose power at every flash operation of storing a map */
+static void test_map_power_cut(void)
+{
+    static const uint8_t other[] = {MAP_KEEP, 0x14, MAP_OUTPUT, 0, 0};
+    static const uint8_t corrupt[] = {MAP_CORRUPT};
+    volatile long cut;
+    volatile int done = 0;
+
+    for (cut = 0; !done; cut++) {
+        app_reset();
+        send_map(other, sizeof other);
+        power = cut;
+        if (!setjmp(power_lost)) {
+            send_map(two_pins, sizeof two_pins);
+            done = 1;                       /* the budget outlasted it */
+        }
+        power = -1;
+        power_cycle();
+        send(app_rx, TCMD_DP_QUERY, "", 0);
+        /* the new map, the built-in one (blank page) or nothing: never a mix */
+        CHECK(reported_map(two_pins, sizeof two_pins) || reported_map(default_map + 4, 17) ||
+              (reported_map(corrupt, 1) && all_released()));
+        CHECK(!done || reported_map(two_pins, sizeof two_pins));
+    }
+}
+
+/* The largest image mkimage.py makes leaves the map page alone */
+static void test_map_survives_update(void)
+{
+    static image_t big;
+
+    make_image(&big, MAP_ADDR - FOOTER_SIZE, 3);
+    app_reset();
+    send_map(two_pins, sizeof two_pins);
+    boot_init(big.len);
+    CHECK(transfer(&big));
+    power_cycle();
+    send(app_rx, TCMD_DP_QUERY, "", 0);
+    CHECK(reported_map(two_pins, sizeof two_pins));
+}
+
 int main(void)
 {
+    pins_reset();
     make_image(&old_img, 2500, 1);
     make_image(&new_img, 3001, 2);
     test_handshake();
@@ -738,6 +1054,14 @@ int main(void)
     test_boot_uneven_packets();
     test_boot_trial();
     test_boot_power_cut();
+    test_map_validation();
+    test_map_set();
+    test_map_refused();
+    test_map_try();
+    test_map_corrupt();
+    test_map_contention();
+    test_map_power_cut();
+    test_map_survives_update();
     printf("core tests passed\n");
     return 0;
 }

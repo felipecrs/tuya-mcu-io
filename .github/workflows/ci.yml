@@ -39,20 +39,21 @@ jobs:
       - run: python3 test/test_n76e003.py
 
   package:
-    name: DY-CK400A package (ESPHome ${{ matrix.version }})
+    name: ${{ matrix.package }} package (ESPHome ${{ matrix.version }})
     runs-on: ubuntu-26.04
     strategy:
       fail-fast: false
       matrix:
         version: [latest, dev]
+        package: [dy-ck400a, universal]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - run: sudo apt-get update && sudo apt-get install -y sdcc
       # the package's update entity bundles the MCU image
-      - run: ./ports/n76e003/build.sh 1.0.0
+      - run: ./ports/n76e003/build.sh 1.0.0 ${{ matrix.package == 'universal' && 'universal' || '' }}
       # compiles, which `esphome config` alone would not: a C++ API change
       # like esphome#22291 only fails there
       - uses: esphome/build-action@1ea591a88df2ba3f54cdb205620eefea29400d2e  # v8.2.0
         with:
-          yaml-file: test/dy-ck400a.yaml
+          yaml-file: test/${{ matrix.package }}.yaml
           version: ${{ matrix.version }}

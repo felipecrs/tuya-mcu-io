@@ -1,6 +1,9 @@
 # N76E003 / MS51XB9AE port
 
-For the DY-CK400A garage door opener, whose MCU is a Nuvoton [N76E003](https://www.nuvoton.com/products/microcontrollers/8bit-8051-mcus/low-pin-count-8051-series/n76e003/) or its successor [MS51XB9AE](https://www.nuvoton.com/export/resource-files/DS_MS51FB9AE_MS51XB9AE_MS51XB9BE_EN_Rev1.pdf). One build serves both.
+For the Nuvoton [N76E003](https://www.nuvoton.com/products/microcontrollers/8bit-8051-mcus/low-pin-count-8051-series/n76e003/) and its successor [MS51XB9AE](https://www.nuvoton.com/export/resource-files/DS_MS51FB9AE_MS51XB9AE_MS51XB9BE_EN_Rev1.pdf). One image serves both chips, and there are two builds:
+
+- The DY-CK400A garage door opener's: its [pin map](../../docs/pin-map.md) is built in until ESPHome sends another, and its bootloader holds the relay off.
+- The universal one, for any other board: neither image touches a pin until ESPHome sends a map.
 
 > [!WARNING]
 > This has run on one DY-CK400A, on the bench with the gate motor disconnected. It has not driven a real gate. Read [what was tested](#tested-on-a-real-board), and check your own board with the motor disconnected (step 6 below) before it drives a gate.
@@ -15,9 +18,11 @@ For the DY-CK400A garage door opener, whose MCU is a Nuvoton [N76E003](https://w
 | Gate open level | high | `CONTACT_OPEN_LEVEL` | Verified with the connector's pins shorted and open, not with the real sensor |
 | UART to the Wi-Fi module | P0.6 (TXD), P0.7 (RXD), 9600 baud | | Verified: the module talks to the chip |
 
+A pin map may name P0.0, P0.1, P0.3, P0.4, P0.5, P1.0 to P1.5 and P1.7. Not the UART, the programming pins (P0.2, P1.6), reset (P2.0) or P3.0.
+
 Pin numbers in this file are those of the N76E003**AQ20**. The BQ20 and CQ20 packages number their pins differently (their pin 7 is P1.5), so read the marking on the chip.
 
-The relay is on for at most 1 s (`OUTPUT_MAX_ON_MS`), like the press of a button. To try it on a bare N76E003 board, go by the port names, since other packages number the pins differently: an LED on P1.5, a switch from P1.0 to ground, and an ESPHome board on P0.6/P0.7. Power both from 3.3 V: P0.6 drives the ESP's input as high as the chip's supply.
+The relay is on for at most 1 s (`DEFAULT_PIN_MAP`), like the press of a button. To try it on a bare N76E003 board, go by the port names, since other packages number the pins differently: an LED on P1.5, a switch from P1.0 to ground, and an ESPHome board on P0.6/P0.7. Power both from 3.3 V: P0.6 drives the ESP's input as high as the chip's supply.
 
 ## Tested on a real board
 
@@ -37,10 +42,11 @@ Not tested yet: the opener back on its real gate, its real reed sensor, a week o
 Needs [SDCC](https://sdcc.sourceforge.net/) (tested with 4.5.0) and Python 3.
 
 ```sh
-./ports/n76e003/build.sh 1.0.0
+./ports/n76e003/build.sh 1.0.0             # DY-CK400A, into build/n76e003
+./ports/n76e003/build.sh 1.0.0 universal   # any board, into build/n76e003-universal
 ```
 
-| File in `build/n76e003/` | For |
+| File | For |
 | --- | --- |
 | `full-n76e003.bin`, `full-ms51.bin` | A programmer that restores whole chips: the bootloader, the application and the config bytes, in one file per chip |
 | `boot.bin` | The programmer: the bootloader, in the 4 KB LDROM |
@@ -178,7 +184,7 @@ It decodes instructions without running them and misses what it cannot follow, s
 python3 test/test_n76e003.py
 ```
 
-It builds the images and runs them on an emulated chip, playing the Wi-Fi module: relay and its 1 s limit, contact, confirmation, updates (the largest one and one cut off by a power loss), the watchdog and the fallback to the bootloader. About a minute.
+It builds both variants and runs them on an emulated chip, playing the Wi-Fi module: pin maps and their safety rules, relay and its 1 s limit, contact, confirmation, updates (the largest one and one cut off by a power loss), the watchdog and the fallback to the bootloader. About a minute.
 
 The emulator follows the datasheet, so the test cannot find what the datasheet gets wrong or what I read wrong into both. [Tested on a real board](#tested-on-a-real-board) lists what has run on a chip.
 

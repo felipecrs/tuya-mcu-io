@@ -9,7 +9,7 @@
  */
 #include <stdint.h>
 
-#include "config.h"
+#include <config.h>     /* <> so that a variant's folder comes first */
 #include "hal.h"
 #ifdef BOOTLOADER
 #include "boot.h"
@@ -69,6 +69,8 @@ __sbit __at (0xAF) EA;
 #define TICK_RELOAD     0xFACB
 
 /* ---- pins -------------------------------------------------------------- */
+/* A board whose pins config.h knows: its bootloader holds the relay off */
+#ifdef RELAY_PORT
 #if RELAY_PORT > 1 || CONTACT_PORT > 1
 #error "the pins have to be on port 0 or 1"
 #endif
@@ -87,6 +89,7 @@ __sbit __at (0xAF) EA;
 #define RELAY_MASK      (1 << RELAY_BIT)
 #define CONTACT_MASK    (1 << CONTACT_BIT)
 
+#ifdef BOOTLOADER
 /* "|=" and "&=" on a port are read-modify-write: they keep the latches */
 static void relay(uint8_t on)
 {
@@ -95,6 +98,8 @@ static void relay(uint8_t on)
     else
         LATCH(RELAY_PORT) &= (uint8_t)~RELAY_MASK;
 }
+#endif
+#endif /* RELAY_PORT */
 
 /* ---- UART and clock ---------------------------------------------------- */
 #define RXQ_SIZE        64      /* a power of two */
@@ -195,6 +200,11 @@ void hal_flash_write(uint32_t addr, const uint8_t *data, uint16_t len)
         iap(IAP_PROGRAM, a++, *data++);
 }
 
+void hal_flash_erase(uint32_t addr)
+{
+    iap(IAP_ERASE, (uint16_t)addr, 0xFF);
+}
+
 /* ---- the two images ---------------------------------------------------- */
 /* The application's request to the bootloader, in XRAM the linker leaves
  * alone (--xram-size 0x2F8). A software reset keeps the RAM. The complement
@@ -203,11 +213,6 @@ __xdata __at (0x2F8) volatile uint32_t handoff_size;
 __xdata __at (0x2FC) volatile uint32_t handoff_check;
 
 #ifdef BOOTLOADER
-
-void hal_flash_erase(uint32_t addr)
-{
-    iap(IAP_ERASE, (uint16_t)addr, 0xFF);
-}
 
 void hal_jump_app(void)
 {
@@ -236,17 +241,58 @@ static uint32_t handoff_take(void)
 
 #else
 
-void hal_output_write(uint8_t i, uint8_t on)
+/* The pins a map may claim: all of ports 0 and 1 but P0.2 and P1.6
+ * (programming) and P0.6 and P0.7 (UART). Reset is P2.0; P3.0 is left out. */
+#define BIT_OF(pin)     ((uint8_t)(1 << ((pin) & 7)))
+
+uint8_t hal_pin_ok(uint8_t pin)
 {
-    (void)i;                            /* there is one */
-    relay(on);
+    if (pin > 0x17 || (pin & 0x08))
+        return 0;
+    return (((pin & 0x10) ? 0xBF : 0x3B) & BIT_OF(pin)) ? 1 : 0;
 }
 
-uint8_t hal_input_read(uint8_t i)
+/* "|=" and "&=" on a port are read-modify-write: they keep the latches */
+void hal_pin_write(uint8_t pin, uint8_t level)
 {
-    (void)i;
+    uint8_t set = BIT_OF(pin), clear = (uint8_t)~BIT_OF(pin);
+
+    if (pin & 0x10) {
+        if (level)
+            P1 |= set;
+        else
+            P1 &= clear;
+    } else {
+        if (level)
+            P0 |= set;
+        else
+            P0 &= clear;
+    }
+}
+
+/* PxM1,PxM2: 00 quasi-bidirectional, 01 push-pull, 10 input only, 11 open drain
+ * (datasheet 9). A pull-up is quasi-bidirectional with the latch at 1. */
+void hal_pin_mode(uint8_t pin, uint8_t mode)
+{
+    uint8_t set = BIT_OF(pin), clear = (uint8_t)~BIT_OF(pin);
+    uint8_t m1 = mode == HAL_FLOAT || mode == HAL_OPEN_DRAIN;
+    uint8_t m2 = mode == HAL_PUSH_PULL || mode == HAL_OPEN_DRAIN;
+
+    if (mode == HAL_PULLUP)
+        hal_pin_write(pin, 1);
+    if (pin & 0x10) {
+        P1M1 = m1 ? (P1M1 | set) : (P1M1 & clear);
+        P1M2 = m2 ? (P1M2 | set) : (P1M2 & clear);
+    } else {
+        P0M1 = m1 ? (P0M1 | set) : (P0M1 & clear);
+        P0M2 = m2 ? (P0M2 | set) : (P0M2 & clear);
+    }
+}
+
+uint8_t hal_pin_read(uint8_t pin)
+{
     /* Keep the "?:": SDCC 4.5.0 compiles ((x & 0x80) != 0) == 1 to 0 */
-    return (LATCH(CONTACT_PORT) & CONTACT_MASK) ? CONTACT_OPEN_LEVEL : !CONTACT_OPEN_LEVEL;
+    return (((pin & 0x10) ? P1 : P0) & BIT_OF(pin)) ? 1 : 0;
 }
 
 void hal_restart(uint32_t update_size)
@@ -269,9 +315,11 @@ void hal_restart(uint32_t update_size)
 #endif
 
 /* ---- start ------------------------------------------------------------- */
-/* After a reset every pin is input only (high impedance) */
+/* After a reset every pin is input only (high impedance). The application sets
+ * them up from its map; only a bootloader that knows the board touches two. */
 static void chip_init(void)
 {
+#if defined(BOOTLOADER) && defined(RELAY_PORT)
     /* the latch first: it resets to 1, which may energize the relay */
     relay(0);
     MODE(RELAY_PORT, M1) &= (uint8_t)~RELAY_MASK;       /* push-pull */
@@ -282,8 +330,9 @@ static void chip_init(void)
     MODE(CONTACT_PORT, M1) &= (uint8_t)~CONTACT_MASK;
     MODE(CONTACT_PORT, M2) &= (uint8_t)~CONTACT_MASK;
     LATCH(CONTACT_PORT) |= CONTACT_MASK;
+#endif
 
-    P0 |= 0xC0;                         /* both UART latches must be 1 */
+    P0 |= 0xC0;                        /* both UART latches must be 1 */
     P0M1 &= (uint8_t)~0xC0;             /* P0.7 RXD quasi-bidirectional */
     P0M2 = (P0M2 | 0x40) & 0x7F;        /* P0.6 TXD push-pull */
     SCON = 0x50;                        /* 8N1, receive on */

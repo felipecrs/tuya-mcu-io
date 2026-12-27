@@ -1,0 +1,28 @@
+# universal.yaml and pin-finder.yaml as a user's config includes them, but with
+# this checkout's component and the MCU image from
+# `./ports/n76e003/build.sh VERSION universal`. CI compiles it.
+substitutions:
+  mcu_manifest: ../build/n76e003-universal/manifest.json
+  tuya_mcu_io: ../esphome/components
+  pin_map: "0x15, 0x01, 0, 10, 0x10, 0x04, 0, 0"
+
+packages:
+  universal: !include ../universal.yaml
+  finder: !include ../pin-finder.yaml
+
+esp8266:
+  board: esp_wroom_02
+
+uart:
+  tx_pin: GPIO15
+  rx_pin: GPIO13
+  baud_rate: 9600
+
+switch:
+  - platform: tuya
+    name: Relay
+    switch_datapoint: 1
+
+wifi:
+  ssid: ci-network
+  password: ci-password

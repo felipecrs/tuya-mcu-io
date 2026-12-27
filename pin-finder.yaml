@@ -1,0 +1,94 @@
+# Find what each pin of an unknown board does, one pin at a time, from the
+# module's web page or Home Assistant. Modelled on ESPHome-Kickstart's pin
+# scanner. Read docs/pin-map.md first ("What a wrong map can do") and
+# disconnect what the board drives. Add it beside universal.yaml, and remove it
+# once pin_map is written: the web page has no password.
+web_server:
+  version: 3
+
+globals:
+  # A pin is picked
+  - id: finder_on
+    type: bool
+  # The MCU said it is driving the pin
+  - id: finder_driven
+    type: bool
+
+select:
+  # Picking a pin lets go of the one before; None returns to pin_map
+  - platform: template
+    id: finder_pin
+    name: Pin
+    optimistic: true
+    initial_option: None
+    options: [None, P0.0, P0.1, P0.3, P0.4, P0.5, P1.0, P1.1, P1.2, P1.3, P1.4, P1.5, P1.7]
+    on_value:
+      - lambda: |-
+          if (x != "None")
+            id(finder_on) = true;
+          else if (!id(finder_on))
+            return;  // boot
+          else {
+            id(finder_on) = false;
+            id(finder_state).publish_state("No pin");
+            // An empty map on trial drives nothing; pin-map.yaml sends its own after it
+            id(tuya_mcu).set_raw_datapoint_value(200, {0x81});
+          }
+          id(finder_mode).make_call().set_option("Input").perform();
+  # An output is on for 1 s, then the pin is an input again
+  - platform: template
+    id: finder_mode
+    name: Pin mode
+    optimistic: true
+    initial_option: Input
+    options: [Input, Input with pull-up, Output high, Output low]
+    on_value:
+      - lambda: |-
+          if (!id(finder_on))
+            return;
+          const auto name = id(finder_pin).current_option();  // "P1.5"
+          const uint8_t pin = ((name[1] - '0') << 4) | (name[3] - '0');
+          const bool out = x == "Output high" || x == "Output low";
+          // Flags of docs/pin-map.md. "Output low" is open drain: it can only pull to ground
+          const uint8_t flags = x == "Output high" ? 0x01 : x == "Output low" ? 0x07
+                                : x == "Input with pull-up" ? 0x04 : 0x00;
+          id(finder_driven) = false;
+          id(tuya_mcu).set_raw_datapoint_value(200, {0x81, pin, flags, 0, static_cast<uint8_t>(out ? 10 : 0)});
+          if (out)
+            id(tuya_mcu).force_set_boolean_datapoint_value(1, true);
+
+text_sensor:
+  - platform: template
+    id: finder_state
+    name: Pin state
+
+# The pin under test is the only one in the map: datapoint 1 or 101
+tuya:
+  id: tuya_mcu
+  on_datapoint_update:
+    - sensor_datapoint: 101
+      datapoint_type: bool
+      then:
+        - lambda: |-
+            if (id(finder_on))
+              id(finder_state).publish_state(x ? "High" : "Low");
+    - sensor_datapoint: 1
+      datapoint_type: bool
+      then:
+        - lambda: |-
+            if (!id(finder_on))
+              return;
+            if (x) {
+              id(finder_driven) = true;
+              id(finder_state).publish_state(id(finder_mode).current_option() == "Output low" ? "Driven low"
+                                                                                              : "Driven high");
+            } else if (id(finder_driven)) {  // the MCU let go: time up, or the pin read the other level
+              id(finder_mode).make_call().set_option("Input").perform();
+            }
+    # The MCU restarted and runs its stored map again
+    - sensor_datapoint: 200
+      datapoint_type: raw
+      then:
+        - lambda: |-
+            if (id(finder_on) && !x.empty() && x[0] == 0x01)
+              id(finder_pin).make_call().set_option("None").perform();

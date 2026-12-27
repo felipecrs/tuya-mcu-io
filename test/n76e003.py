@@ -84,6 +84,8 @@ class Chip:
         self.rx_queue = bytearray()     # bytes on their way to RXD
         self.tx = bytearray()           # bytes that left TXD
         self.external = {}              # (port, bit) -> level something else puts on the pin
+        self.forced = {}                # the same, from something stronger than the chip
+        self.touched = set()            # (port, bit) ever not input only, the UART aside
         self.relay_log = []             # (ms, the pin can energize the relay)
         self.resets = []                # (ms, cause, "boot" or "app")
         self.cut_after = None           # lose power after so many programmed bytes
@@ -130,8 +132,16 @@ class Chip:
     def input_only(self, port, bit):
         return self._mode(port, bit) == 2
 
+    def drives(self, port, bit):
+        """The level the chip holds a pin at (quasi-bidirectional high is weak),
+        or None: input only, or open drain not pulling"""
+        mode, latch = self._mode(port, bit), self.sfr[(P0 if port == 0 else P1) - 0x80] >> bit & 1
+        return None if mode == 2 or mode == 3 and latch else latch
+
     def _pins(self):
         """Watch the relay pin: does the chip drive it to the level that energizes?"""
+        self.touched |= {(p, b) for p in (0, 1) for b in range(8)
+                         if self._mode(p, b) != 2 and (p, b) not in ((0, 6), (0, 7))}
         port, bit, level = self.relay
         mode = self._mode(port, bit)
         latch = self.sfr[(P0 if port == 0 else P1) - 0x80] >> bit & 1
@@ -147,7 +157,9 @@ class Chip:
             v = latch >> bit & 1
             ext = self.external.get((port, bit))
             mode = self._mode(port, bit)
-            if mode == 2:                       # input only; floating reads 1 here
+            if (port, bit) in self.forced:
+                v = self.forced[port, bit]
+            elif mode == 2:                     # input only; floating reads 1 here
                 v = 1 if ext is None else ext
             elif mode != 1 and ext is not None:  # quasi and open drain: either side pulls low
                 v &= ext

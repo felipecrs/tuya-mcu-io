@@ -111,6 +111,9 @@ class Home:
     def install(self):
         self.client.update_command(self.keys["MCU firmware"], UpdateCommand.INSTALL)
 
+    def select(self, name, option):
+        self.client.select_command(self.keys[name], option)
+
 
 def is_on(state):
     return state.state
@@ -147,37 +150,73 @@ async def scenario(program, processes):
     print(f"  update entity: installed {state.current_version}, latest {state.latest_version}")
     assert state.latest_version == "1.1.0"
 
+    step("ESPHome sends its pin_map, which has a fourth output, and the MCU keeps it")
+    await sim.expect("MAP stored")
+    await home.wait("Output 4", is_off)
+    home.switch("Output 4", True)
+    await sim.expect("pin 13 low")
+    await home.wait("Output 4", is_on)
+    home.switch("Output 4", False)
+    await sim.expect("pin 13 released")
+
     step("switch output 1 on, then off")
     home.switch("Output 1", True)
-    await sim.expect("output 1 on")
+    await sim.expect("pin 00 high")
     await home.wait("Output 1", is_on)
     home.switch("Output 1", False)
-    await sim.expect("output 1 off")
+    await sim.expect("pin 00 low")
     await home.wait("Output 1", is_off)
 
     step("input 1 changes on the MCU")
-    sim.send("in 1 1")
+    sim.send("pin 10 1")
     await home.wait("Input 1", is_on)
     print("  binary sensor: on")
-    sim.send("in 1 0")
+    sim.send("pin 10 0")
     await home.wait("Input 1", is_off)
     print("  binary sensor: off")
 
     step("output 2 has a maximum on-time of 3 s")
     mark = home.mark("Output 2")
     home.switch("Output 2", True)
-    await sim.expect("output 2 on")
+    await sim.expect("pin 01 high")
     start = time.monotonic()
-    await sim.expect("output 2 off", 6)
+    await sim.expect("pin 01 low", 6)
     elapsed = time.monotonic() - start
     await home.wait("Output 2", is_on, since=mark)
     await home.wait("Output 2", is_off)
     print(f"  off by itself after {elapsed:.1f} s, and the switch shows off")
     assert 2.5 < elapsed < 4
 
+    step("the pin finder reads P1.2, drives it each way, and goes back to pin_map")
+
+    async def finder(name, option, shown):
+        mark = home.mark("Pin state")
+        home.select(name, option)
+        await home.wait("Pin state", lambda s: s.state == shown, since=mark)
+
+    await finder("Pin", "P1.2", "Low")                  # floating
+    await finder("Pin mode", "Input with pull-up", "High")
+    sim.send("pin 12 0")
+    await home.wait("Pin state", lambda s: s.state == "Low")
+    sim.send("pin 12 z")
+    await home.wait("Pin state", lambda s: s.state == "High")
+    for option, level in (("Output low", "low"), ("Output high", "high")):
+        await finder("Pin mode", option, f"Driven {level}")
+        await sim.expect(f"pin 12 {level}")
+        start = time.monotonic()
+        await sim.expect("pin 12 released", 4)
+        elapsed = time.monotonic() - start
+        assert elapsed < 2
+        await home.wait("Pin mode", lambda s: s.state == "Input")
+        print(f"  driven {level} for {elapsed:.1f} s, then an input again")
+    await finder("Pin", "None", "No pin")
+    await sim.expect("pin 00 low")                      # the outputs of pin_map again
+    await home.wait("Input 1", is_off, 20)
+    assert sim.lines.count("MAP stored") == 1           # a trial is not stored
+
     step("the MCU restarts on its own, as after a watchdog reset")
     home.switch("Output 1", True)
-    await sim.expect("output 1 on")
+    await sim.expect("pin 00 high")
     await home.wait("Output 1", is_on)
     await sim.kill()
     sim = processes["sim"] = await mcu()                # same flash
@@ -194,6 +233,7 @@ async def scenario(program, processes):
     print("  update entity: installed 1.1.0")
     await sim.expect("APP confirmed", 25)           # on its first start
     assert not any("APP restarting" in line for line in sim.lines)
+    assert "MAP stored" not in sim.lines            # kept over the restart and the update
 
     step("back to 1.0.0, then lose power halfway through the update")
     await sim.kill()
@@ -201,7 +241,7 @@ async def scenario(program, processes):
     # tuya: notices the restart at its next heartbeat, within 15 s
     await home.wait("MCU firmware", installed("1.0.0"), 40)
     home.switch("Output 1", True)
-    await sim.expect("output 1 on")
+    await sim.expect("pin 00 high")
     await home.wait("Output 1", is_on)
     mark = home.mark("MCU firmware")
     home.install()
@@ -223,7 +263,7 @@ async def scenario(program, processes):
     await sim.expect("APP confirmed", 25)
     assert not any("APP restarting" in line for line in sim.lines)
     home.switch("Output 1", True)
-    await sim.expect("output 1 on", 20)
+    await sim.expect("pin 00 high", 20)
 
     step("a release that never hears the module: the bootloader takes over by itself")
     await sim.kill()
@@ -253,17 +293,17 @@ async def scenario(program, processes):
     # a write made before tuya: reads the datapoints again is compared with a stale value
     await home.wait("Output 1", is_off, 20)
     home.switch("Output 1", True)
-    await sim.expect("output 1 on", 20)
+    await sim.expect("pin 00 high", 20)
 
     step("ESPHome dies with output 1 on")
     await esp.kill()
     start = time.monotonic()
-    await sim.expect("output 1 off", 45)
+    await sim.expect("pin 00 low", 45)
     elapsed = time.monotonic() - start
     # 35 s after the last frame, which was at most one heartbeat (15 s) earlier
     print(f"  safe state after {elapsed:.0f} s")
     assert 18 < elapsed < 40
-    await sim.expect("output 3 on", 5)              # its safe state is "on"
+    await sim.expect("pin 02 high", 5)              # its safe state is "on"
 
 
 async def main(program):

@@ -34,8 +34,11 @@ def main():
             ap.error(f"{a.config}: no #define {name} with a plain value")
         return found.group(1)
 
+    number = r"(0x[0-9a-fA-F]+|\d+)[uUlL]*\s"
     magic = define("IMAGE_MAGIC", r'"(.{4})"')
-    region = int(define("APP_REGION_SIZE", r"(0x[0-9a-fA-F]+|\d+)[uUlL]*\s"), 0)
+    region = int(define("APP_REGION_SIZE", number), 0)
+    # the region's last page is the pin map's (core/map.h): an update leaves it
+    room = region - int(define("FLASH_PAGE_SIZE", number), 0)
     if len(a.version.encode()) > 15:
         ap.error("version is longer than 15 bytes")
     code = a.code.read_bytes() if a.code else random.Random(a.version).randbytes(5000)
@@ -43,8 +46,8 @@ def main():
     footer = struct.pack("<4sIH6x16s", magic.encode(), len(code), binascii.crc_hqx(code, 0xFFFF),
                          a.version.encode())
     image = code + footer
-    if len(image) > region:
-        ap.error(f"the image is {len(image)} bytes, APP_REGION_SIZE is {region}")
+    if len(image) > room:
+        ap.error(f"the image is {len(image)} bytes, there is room for {room}")
     a.out.write_bytes(image)
     if a.programmer:
         # the record (core/boot.h: the footer's first 12 bytes) in the page after the region

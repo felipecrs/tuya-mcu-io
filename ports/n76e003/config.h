@@ -3,11 +3,15 @@
 #ifndef CONFIG_H
 #define CONFIG_H
 
+#include "chip.h"
+
 #define PRODUCT_ID          "ck400a_io"
 #define IMAGE_MAGIC         "CK4A"
 
 /* ---- Pins, verified on one DY-CK400A (README): change them here. ---------
- * Ports 0 and 1 only. Not P0.2, P1.6 (programming), P0.6, P0.7 (UART). */
+ * Ports 0 and 1 only. Not P0.2, P1.6 (programming), P0.6, P0.7 (UART).
+ * The bootloader holds the relay off with them; the application takes them as
+ * its pin map until ESPHome sends another. */
 /* P1.5 (pin 6 of the N76E003AQ20) drives the relay through a 4.7 k resistor */
 #define RELAY_PORT          1
 #define RELAY_BIT           5
@@ -18,19 +22,11 @@
 #define CONTACT_OPEN_LEVEL  1       /* pin level while the gate is open (DP 101 = 1) */
 /* ------------------------------------------------------------------------- */
 
-#define NUM_OUTPUTS         1
-#define NUM_INPUTS          1
-#define OUTPUT_MAX_ON_MS    {1000}  /* the relay presses the gate's button */
-#define OUTPUT_SAFE_STATE   {0}
-#define SILENCE_TIMEOUT_MS  35000
-#define DEBOUNCE_MS         20
-#define CONFIRM_TIMEOUT_MS  90000
-#define CONFIRM_AFTER_MS    60000
+#define NUM_OUTPUTS         1       /* what the bootloader reports off */
 
-/* The MS51XB9AE has 12 KB of APROM beside a 4 KB LDROM (the N76E003 14 KB);
- * the last page holds the validity record */
-#define APP_REGION_SIZE     0x2F80
-#define FLASH_PAGE_SIZE     128
-#define LINK_DATA_MEM       __xdata
+/* core/map.h: the relay presses the gate's button, so 1 s at most (10 tenths) */
+#define DEFAULT_PIN_MAP     { MAP_KEEP, \
+    (RELAY_PORT << 4) | RELAY_BIT, MAP_OUTPUT | (RELAY_ON_LEVEL ? 0 : MAP_ACTIVE_LOW), 0, 10, \
+    (CONTACT_PORT << 4) | CONTACT_BIT, MAP_PULL | (CONTACT_OPEN_LEVEL ? 0 : MAP_ACTIVE_LOW), 0, 0 }
 
 #endif

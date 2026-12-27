@@ -1,0 +1,26 @@
+# Sends `pin_map` to the MCU when it reports another one (docs/pin-map.md).
+# dy-ck400a.yaml and universal.yaml include it.
+substitutions:
+  # Four numbers per pin: pin, flags, max on-time (high and low byte, in 0.1 s)
+  pin_map: ""
+
+script:
+  # Skipped by tuya: when the MCU already reports this map
+  - id: send_pin_map
+    then:
+      - lambda: "id(tuya_mcu).set_raw_datapoint_value(200, {0x01, ${pin_map}});"
+
+tuya:
+  id: tuya_mcu
+  on_datapoint_update:
+    - sensor_datapoint: 200
+      datapoint_type: raw
+      then:
+        - lambda: |-
+            // A map on trial with pins in it is pin-finder.yaml's: leave it alone
+            if (x.empty() || (x[0] == 0x81 && x.size() > 1))
+              return;
+            if (x[0] == 0xEE)
+              ESP_LOGE("pin_map", "The MCU refused the pin map");
+            else
+              id(send_pin_map).execute();

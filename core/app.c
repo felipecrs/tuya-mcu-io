@@ -4,78 +4,217 @@
 #include "config.h"
 #include "hal.h"
 #include "link.h"
+#include "map.h"
 #include "tuya.h"
 
-/* shortcut: a port without inputs or without outputs does not build, and the
- * debounce counter is one byte. Lift these with the first port that needs it. */
-#if NUM_OUTPUTS < 1 || NUM_INPUTS < 1 || DEBOUNCE_MS > 255
-#error "needs at least one output, one input, and DEBOUNCE_MS up to 255"
+/* shortcut: the debounce counter is one byte. Widen it with the first port that
+ * needs a longer debounce. */
+#if DEBOUNCE_MS > 254
+#error "DEBOUNCE_MS up to 254"
 #endif
 #if CONFIRM_TIMEOUT_MS < CONFIRM_AFTER_MS + 17000
 #error "CONFIRM_TIMEOUT_MS must leave CONFIRM_AFTER_MS plus the module's 15 s heartbeat: add 17000 or more"
 #endif
 
-static const uint32_t max_on_ms[] = OUTPUT_MAX_ON_MS;
-static const uint8_t safe_state[] = OUTPUT_SAFE_STATE;
-/* A short list would be filled with zeros, leaving an output without a limit:
- * these stop the build unless both have NUM_OUTPUTS entries */
-typedef char max_on_is_complete[sizeof max_on_ms / sizeof *max_on_ms == NUM_OUTPUTS ? 1 : -1];
-typedef char safe_state_is_complete[sizeof safe_state == NUM_OUTPUTS ? 1 : -1];
+#define FOLLOW_MS       3       /* an output that does not reach its level is released */
+#define RELEASED        0xFF    /* in count[], for such an output */
 
 static const char *version;
-static uint8_t  outputs[NUM_OUTPUTS];
-static uint32_t on_ms[NUM_OUTPUTS];
-static uint8_t  inputs[NUM_INPUTS];
-static uint8_t  bounce_ms[NUM_INPUTS];
+/* The map in use, and the state of each of its pins (LINK_DATA_MEM: where
+ * config.h puts what does not fit an 8051's internal RAM) */
+static LINK_DATA_MEM uint8_t map[MAP_SIZE_MAX];
+static uint8_t  map_len;
+static uint8_t  pins;                   /* how many pins the map has */
+static LINK_DATA_MEM uint8_t value[MAP_PINS_MAX];       /* 1 = active */
+static LINK_DATA_MEM uint8_t count[MAP_PINS_MAX];       /* ms an input has differed, or an output has not followed */
+static LINK_DATA_MEM uint32_t on_ms[MAP_PINS_MAX];
+static LINK_DATA_MEM uint32_t max_on[MAP_PINS_MAX];     /* 0 = no limit */
 static uint32_t silence_ms;             /* stops at SILENCE_TIMEOUT_MS */
 static uint8_t  confirmed;              /* this release is trusted */
 static uint8_t  heard;                  /* the module's datapoint query has come */
 static uint32_t trial_ms;               /* since the start, then since the query */
 
+/* ---- the pins of the map ---------------------------------------------- */
+#define PIN(i)          map[1 + (i) * ENTRY_SIZE]
+#define FLAGS(i)        map[2 + (i) * ENTRY_SIZE]
+
+/* The pin level for an output switched on or off */
+static uint8_t level(uint8_t i, uint8_t on)
+{
+    return (FLAGS(i) & MAP_ACTIVE_LOW) ? !on : on;
+}
+
 static void set_output(uint8_t i, uint8_t on)
 {
     /* a repeated "on" does not extend the maximum on-time */
-    if (on && !outputs[i])
+    if (on && !value[i])
         on_ms[i] = 0;
-    outputs[i] = on;
-    hal_output_write(i, on);
+    value[i] = on;
+    count[i] = 0;
+    /* on trial, "off" drives nothing: nobody knows yet which level is safe */
+    if (!on && map[0] == MAP_TRY) {
+        hal_pin_mode(PIN(i), HAL_FLOAT);
+        return;
+    }
+    /* the latch before the mode: the pin never drives the other level */
+    hal_pin_write(PIN(i), level(i, on));
+    hal_pin_mode(PIN(i), (FLAGS(i) & MAP_PULL) ? HAL_OPEN_DRAIN : HAL_PUSH_PULL);
+}
+
+static uint8_t read_input(uint8_t i)
+{
+    return hal_pin_read(PIN(i)) == ((FLAGS(i) & MAP_ACTIVE_LOW) ? 0 : 1);
+}
+
+/* Output n of the map is datapoint DP_OUTPUT_FIRST + n, same for inputs */
+static uint8_t dp_of(uint8_t i)
+{
+    uint8_t j, kind = FLAGS(i) & MAP_OUTPUT;
+    uint8_t dp = kind ? DP_OUTPUT_FIRST : DP_INPUT_FIRST;
+
+    for (j = 0; j < i; j++)
+        if ((FLAGS(j) & MAP_OUTPUT) == kind)
+            dp++;
+    return dp;
+}
+
+/* Set up the pins of `map`, every output off */
+static void apply(void)
+{
+    uint8_t i, try_it = map[0] == MAP_TRY;
+
+    pins = (uint8_t)(map_len - 1) >> 2;
+    for (i = 0; i < pins; i++) {
+        count[i] = 0;
+        if (FLAGS(i) & MAP_OUTPUT) {
+            max_on[i] = (uint32_t)(((uint16_t)map[3 + i * ENTRY_SIZE] << 8) | map[4 + i * ENTRY_SIZE]) * 100;
+            if (try_it && (!max_on[i] || max_on[i] > TRY_MAX_ON_MS))
+                max_on[i] = TRY_MAX_ON_MS;
+            value[i] = 0;
+            set_output(i, 0);
+        } else {
+            hal_pin_mode(PIN(i), (FLAGS(i) & MAP_PULL) ? HAL_PULLUP : HAL_FLOAT);
+            value[i] = read_input(i);
+        }
+    }
 }
 
 /* ---- datapoint reports ----------------------------------------------- */
-static void report(uint8_t dp, uint8_t value)
+static void report(uint8_t dp, uint8_t v)
 {
     link_begin(TCMD_DP_REPORT, DP_SIZE);
-    link_put_dp(dp, value);
+    link_put_dp(dp, v);
     link_end();
+}
+
+/* The DP_PIN_MAP report up to its `len` bytes of value */
+static void begin_map_report(uint8_t len)
+{
+    link_begin(TCMD_DP_REPORT, (uint16_t)(4 + len));
+    link_put(DP_PIN_MAP);
+    link_put(DPT_RAW);
+    link_put(0);
+    link_put(len);
 }
 
 static void report_all(void)
 {
     uint8_t i;
 
-    link_begin(TCMD_DP_REPORT, DP_SIZE * (NUM_OUTPUTS + NUM_INPUTS));
-    for (i = 0; i < NUM_OUTPUTS; i++)
-        link_put_dp(DP_OUTPUT_FIRST + i, outputs[i]);
-    for (i = 0; i < NUM_INPUTS; i++)
-        link_put_dp(DP_INPUT_FIRST + i, inputs[i]);
+    if (pins) {
+        link_begin(TCMD_DP_REPORT, (uint16_t)(DP_SIZE * pins));
+        for (i = 0; i < pins; i++)
+            link_put_dp(dp_of(i), value[i]);
+        link_end();
+    }
+    begin_map_report(map_len);
+    for (i = 0; i < map_len; i++)
+        link_put(map[i]);
+    link_end();
+}
+
+/* Every output off, and said so, then every pin let go */
+static void release(void)
+{
+    uint8_t i, outputs = 0;
+
+    for (i = 0; i < pins; i++) {
+        if (FLAGS(i) & MAP_OUTPUT) {
+            outputs++;
+            if (count[i] != RELEASED)
+                set_output(i, 0);       /* drive it off before letting go */
+            value[i] = 0;
+        }
+        hal_pin_mode(PIN(i), HAL_FLOAT);
+    }
+    if (!outputs)
+        return;
+    link_begin(TCMD_DP_REPORT, (uint16_t)(DP_SIZE * outputs));
+    for (i = 0; i < pins; i++)
+        if (FLAGS(i) & MAP_OUTPUT)
+            link_put_dp(dp_of(i), 0);
     link_end();
 }
 
 /* ---- commands from the module ---------------------------------------- */
+static void set_map(const LINK_DATA_MEM uint8_t *m, uint16_t len)
+{
+    uint8_t i, same;
+
+    if (!map_valid(m, len)) {
+        begin_map_report(1);
+        link_put(MAP_REFUSED);
+        link_end();
+        return;
+    }
+    same = len == map_len;
+    for (i = 0; same && i < map_len; i++)
+        same = m[i] == map[i];
+    /* Before the first report: the CPU halts while a page erases, and would
+     * miss what the module sends once it has its answer */
+    if (m[0] == MAP_KEEP)
+        map_store(m, (uint8_t)len);
+    if (!same) {                        /* sent again: leave the outputs be */
+        release();
+        for (i = 0; i < len; i++)
+            map[i] = m[i];
+        map_len = (uint8_t)len;
+        apply();
+    }
+    report_all();
+}
+
+/* 1 if there is such an output */
+static uint8_t set_dp(uint8_t dp, uint8_t on)
+{
+    uint8_t i;
+
+    for (i = 0; i < pins; i++) {
+        if ((FLAGS(i) & MAP_OUTPUT) && dp_of(i) == dp) {
+            set_output(i, on);
+            report(dp, value[i]);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static void deliver(void)
 {
     uint16_t pos = 0, len;
-    uint8_t i, handled = 0;
+    uint8_t dp, type, handled = 0;
 
     while (pos + 4 <= link_len) {
+        dp = link_data[pos];
+        type = link_data[pos + 1];
         len = ((uint16_t)link_data[pos + 2] << 8) | link_data[pos + 3];
         if (len > link_len - pos - 4)
             break;
-        i = (uint8_t)(link_data[pos] - DP_OUTPUT_FIRST);
-        if (i < NUM_OUTPUTS && link_data[pos + 1] == DPT_BOOL && len == 1) {
-            set_output(i, link_data[pos + 4] != 0);
-            report(DP_OUTPUT_FIRST + i, outputs[i]);
+        if (dp == DP_PIN_MAP && type == DPT_RAW) {
+            set_map(link_data + pos + 4, len);
             handled = 1;
+        } else if (type == DPT_BOOL && len == 1) {
+            handled |= set_dp(dp, link_data[pos + 4] != 0);
         }
         pos += 4 + len;
     }
@@ -106,8 +245,9 @@ static void start_update(void)
     /* don't leave the application for an image the bootloader would refuse */
     if (size <= FOOTER_SIZE || size > APP_REGION_SIZE)
         return;
-    for (i = 0; i < NUM_OUTPUTS; i++)
-        set_output(i, 0);
+    for (i = 0; i < pins; i++)
+        if (FLAGS(i) & MAP_OUTPUT)
+            set_output(i, 0);
     hal_restart(size);                  /* the bootloader sends the reply */
 }
 
@@ -138,20 +278,14 @@ static void handle_frame(void)
 /* ---- entry points ---------------------------------------------------- */
 void app_init(const char *fw_version)
 {
-    uint8_t i;
-
     version = fw_version;
     link_reset();
     silence_ms = 0;
     confirmed = hal_flash_read(CONFIRM_ADDR) != 0xFF;
     heard = 0;
     trial_ms = 0;
-    for (i = 0; i < NUM_OUTPUTS; i++)
-        set_output(i, 0);
-    for (i = 0; i < NUM_INPUTS; i++) {
-        inputs[i] = hal_input_read(i);
-        bounce_ms[i] = 0;
-    }
+    map_len = map_load(map);
+    apply();
 }
 
 void app_rx(uint8_t b)
@@ -171,6 +305,30 @@ void app_rx(uint8_t b)
         report_all();
 }
 
+static void tick_output(uint8_t i)
+{
+    uint8_t want = level(i, value[i]);
+
+    if (value[i] && max_on[i] && ++on_ms[i] >= max_on[i]) {
+        set_output(i, 0);
+        report(dp_of(i), 0);
+        return;
+    }
+    /* released, off on trial, or open drain not pulling: nothing is driven */
+    if (count[i] == RELEASED || (!value[i] && map[0] == MAP_TRY) ||
+        ((FLAGS(i) & MAP_PULL) && want))
+        return;
+    /* something else holds the pin: a wrong map, or a fault on the board */
+    if (hal_pin_read(PIN(i)) == want) {
+        count[i] = 0;
+    } else if (++count[i] >= FOLLOW_MS) {
+        hal_pin_mode(PIN(i), HAL_FLOAT);
+        count[i] = RELEASED;
+        value[i] = 0;
+        report(dp_of(i), 0);
+    }
+}
+
 void app_tick(void)
 {
     uint8_t i, raw;
@@ -183,27 +341,26 @@ void app_tick(void)
         hal_restart(0);
 
     if (silence_ms < SILENCE_TIMEOUT_MS && ++silence_ms == SILENCE_TIMEOUT_MS) {
-        for (i = 0; i < NUM_OUTPUTS; i++) {
-            set_output(i, safe_state[i]);
-            report(DP_OUTPUT_FIRST + i, outputs[i]);
+        for (i = 0; i < pins; i++) {
+            if (!(FLAGS(i) & MAP_OUTPUT))
+                continue;
+            set_output(i, map[0] == MAP_KEEP && (FLAGS(i) & MAP_SAFE_ON));
+            report(dp_of(i), value[i]);
         }
     }
 
-    for (i = 0; i < NUM_OUTPUTS; i++) {
-        if (outputs[i] && max_on_ms[i] && ++on_ms[i] >= max_on_ms[i]) {
-            set_output(i, 0);
-            report(DP_OUTPUT_FIRST + i, 0);
+    for (i = 0; i < pins; i++) {
+        if (FLAGS(i) & MAP_OUTPUT) {
+            tick_output(i);
+            continue;
         }
-    }
-
-    for (i = 0; i < NUM_INPUTS; i++) {
-        raw = hal_input_read(i);
-        if (raw == inputs[i]) {
-            bounce_ms[i] = 0;
-        } else if (++bounce_ms[i] >= DEBOUNCE_MS) {
-            inputs[i] = raw;
-            bounce_ms[i] = 0;
-            report(DP_INPUT_FIRST + i, raw);
+        raw = read_input(i);
+        if (raw == value[i]) {
+            count[i] = 0;
+        } else if (++count[i] >= DEBOUNCE_MS) {
+            value[i] = raw;
+            count[i] = 0;
+            report(dp_of(i), raw);
         }
     }
 }

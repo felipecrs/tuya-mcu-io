@@ -6,6 +6,7 @@
 The test plays the Wi-Fi module: it speaks the serial protocol to the chip,
 moves the contact and watches the relay pin and the flash.
 """
+import hashlib
 import json
 import re
 import subprocess
@@ -17,10 +18,15 @@ from n76e003 import MS, PowerCut, Chip  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 BUILD = ROOT / "build" / "n76e003"
+UNIVERSAL = ROOT / "build" / "n76e003-universal"
 REGION = 0x2F80
 CONFIRM = REGION + 16
+MAP = REGION - 128                      # the pin map's page
+# The DY-CK400A bootloader on devices, which updates never change. SDCC 4.5.0
+BOOT_SHA256 = "11c96892e840aead98cc999396213ebb51dfacb2fbe704718919d1717030e74d"
 
 CONFIG_H = (ROOT / "ports/n76e003/config.h").read_text()
+CHIP_H = (ROOT / "ports/n76e003/chip.h").read_text()
 ICP = json.loads((ROOT / "ports/n76e003/icp-config.json").read_text())
 
 
@@ -34,6 +40,16 @@ CONTACT = setting("CONTACT_PORT"), setting("CONTACT_BIT")
 OPEN = setting("CONTACT_OPEN_LEVEL")
 
 HEARTBEAT, PRODUCT, CONF, WIFI, DELIVER, REPORT, QUERY, OTA_START, OTA_DATA = 0, 1, 2, 3, 6, 7, 8, 10, 11
+# core/map.h
+KEEP, TRY, CORRUPT, REFUSED = 0x01, 0x81, 0x00, 0xEE
+OUT, LOW, PULL, SAFE = 1, 2, 4, 8
+DEFAULT = (KEEP, RELAY[0] << 4 | RELAY[1], OUT | (0 if RELAY[2] else LOW), 0, 10,
+           CONTACT[0] << 4 | CONTACT[1], PULL | (0 if OPEN else LOW), 0, 0)
+
+
+def map_dp(*m):
+    """The pin map datapoint"""
+    return bytes([200, 0, 0, len(m), *m])
 
 
 class Module:
@@ -78,13 +94,24 @@ class Module:
     def version(self):
         return self.ask(PRODUCT).decode().split('"v":"')[1].split('"')[0]
 
+    def reports(self, cmd, data=b""):
+        """Send; the datapoint reports up to the pin map's, which comes last"""
+        self.send(cmd, data)
+        out = []
+        while not out or out[-1][0] != 200:
+            out.append(self.expect(REPORT))
+        return out
+
+    def set_map(self, *m):
+        return self.reports(DELIVER, map_dp(*m))
+
     def hello(self):
         """The module's init, as ESPHome's tuya: does it"""
         self.ask(HEARTBEAT)
         version = self.version()
         self.ask(CONF)
         self.send(WIFI, b"\x04")
-        self.ask(QUERY, reply=REPORT)
+        self.reports(QUERY)
         return version
 
     def live(self, ms):
@@ -116,20 +143,28 @@ def relay_on_times(chip):
     return [(t, log[i + 1][0] - t if i + 1 < len(log) else None) for i, (t, on) in enumerate(log) if on]
 
 
-def build(version):
-    done = subprocess.run(["bash", str(ROOT / "ports/n76e003/build.sh"), version], capture_output=True, text=True)
+def build(version, *variant):
+    done = subprocess.run(["bash", str(ROOT / "ports/n76e003/build.sh"), version, *variant],
+                          capture_output=True, text=True)
     if done.returncode:
         sys.exit(done.stdout + done.stderr)
 
 
+def mkimage(version, code):
+    """tools/mkimage.py on an update image with this code; the finished process"""
+    path, config = BUILD / f"code-{version}.bin", BUILD / "config-and-chip.h"
+    path.write_bytes(code)
+    config.write_text(CONFIG_H + CHIP_H)
+    return subprocess.run([sys.executable, str(ROOT / "tools/mkimage.py"), str(config), version,
+                           str(BUILD / f"update-{version}.bin"), "--code", str(path)],
+                          capture_output=True, text=True)
+
+
 def image(version, code):
     """An update image with this code"""
-    path = BUILD / f"code-{version}.bin"
-    path.write_bytes(code)
-    out = BUILD / f"update-{version}.bin"
-    subprocess.run([sys.executable, str(ROOT / "tools/mkimage.py"), str(ROOT / "ports/n76e003/config.h"),
-                    version, str(out), "--code", str(path)], check=True)
-    return out.read_bytes()
+    done = mkimage(version, code)
+    assert done.returncode == 0, done.stdout + done.stderr
+    return (BUILD / f"update-{version}.bin").read_bytes()
 
 
 def analyze(*args):
@@ -157,6 +192,8 @@ def main():
     new = (BUILD / "update.bin").read_bytes()
     build("1.0.0")
     boot, factory = (BUILD / "boot.bin").read_bytes(), (BUILD / "aprom.bin").read_bytes()
+    step("the DY-CK400A bootloader is byte for byte the one on devices")
+    assert hashlib.sha256(boot).hexdigest() == BOOT_SHA256, "an update over the air cannot change it"
     step("the whole-chip images hold the same: APROM, 4 KB LDROM, config bytes")
     for name, kb in (("full-n76e003.bin", 18), ("full-ms51.bin", 16)):
         full, ldrom = (BUILD / name).read_bytes(), (kb - 4) * 1024
@@ -192,9 +229,11 @@ def main():
     assert [(cause, bank) for _, cause, bank in chip.resets] == [("power on", "boot"), ("software", "app")]
     assert module.hello() == "1.0.0"
     assert b'"p":"ck400a_io"' in module.ask(PRODUCT)
-    assert module.ask(QUERY, reply=REPORT) == dp(1, 0) + dp(101, 0)
+    # a chip that never got a map drives and reads what the release before it did
+    assert module.reports(QUERY) == [dp(1, 0) + dp(101, 0), map_dp(*DEFAULT)]
     assert chip.input_only(0, 2) and chip.input_only(1, 6), "the programming pins are left alone"
     assert relay_on_times(chip) == [], "the relay stayed off through both starts"
+    assert chip.touched == {RELAY[:2], CONTACT} and chip.flash[MAP] == 0xFF
 
     step("the contact opens and closes")
     for level, is_open in ((OPEN, 1), (1 - OPEN, 0)):
@@ -269,15 +308,19 @@ def main():
     assert module.hello() == "1.1.0"
     assert relay_on_times(chip) == []
 
-    step("the largest update the chip takes")
+    step("the largest update the chip takes, with a map stored: the map survives")
     code = (BUILD / "app.bin").read_bytes()
-    big = image("9.9.9", code + bytes(i & 0xFF for i in range(REGION - 32 - len(code))))
-    assert len(big) == REGION
+    big = image("9.9.9", code + bytes(i & 0xFF for i in range(MAP - 32 - len(code))))
+    assert len(big) == MAP
+    assert mkimage("9.9.8", code + bytes(MAP - 31 - len(code))).returncode != 0, "one byte more is refused"
     chip, module = fresh()
     chip.run(1000)
+    other = (KEEP, 0x13, OUT, 0, 0, 0x11, PULL, 0, 0)
+    assert module.set_map(*other)[-1] == map_dp(*other)
     chip.wdt_worst = 0
     module.update(big)
     assert chip.resets[-1][1:] == ("software", "app") and module.hello() == "1.0.0"
+    assert module.reports(QUERY)[-1] == map_dp(*other)
     print(f"   longest time without feeding the watchdog: {chip.wdt_worst / MS:.0f} ms (it bites after 1213 ms)")
     assert chip.wdt_worst < 900 * MS
 
@@ -287,6 +330,88 @@ def main():
     chip.run(92_000)
     assert [(c, b) for _, c, b in chip.resets[2:]] == [("software", "boot"), ("software", "app")]
     assert chip.flash[CONFIRM] == 0xFF
+
+    step("a map over the wire: the old pins are let go, the new ones work, stored")
+    chip, module = fresh()
+    chip.run(1000)
+    module.hello()
+    module.ask(DELIVER, dp(1, 1), reply=REPORT)
+    assert chip.drives(*RELAY[:2]) == RELAY[2]
+    #   P1.3 open drain, on = low; P0.4 push-pull, on while silent; P1.1 a button
+    new_map = (KEEP, 0x13, OUT | LOW | PULL, 0, 0, 0x04, OUT | SAFE, 0, 0, 0x11, PULL | LOW, 0, 0)
+    assert module.set_map(*new_map) == [dp(1, 0), dp(1, 0) + dp(2, 0) + dp(101, 0), map_dp(*new_map)]
+    assert chip.input_only(*RELAY[:2]) and chip.input_only(*CONTACT), "the old pins are let go"
+    assert chip.drives(1, 3) is None and chip.drives(0, 4) == 0
+    assert module.ask(DELIVER, dp(1, 1), reply=REPORT) == dp(1, 1) and chip.drives(1, 3) == 0
+    assert module.ask(DELIVER, dp(2, 1), reply=REPORT) == dp(2, 1) and chip.drives(0, 4) == 1
+    chip.external[1, 1] = 0
+    assert module.expect(REPORT, 100) == dp(101, 1)
+    stored = bytes(chip.flash[MAP:MAP + 128])
+    assert stored[0] == len(new_map) and stored[1:1 + len(new_map)] == bytes(new_map)
+    chip.power_cycle()
+    module.pos = len(chip.tx)
+    chip.run(1000)
+    assert module.hello() == "1.0.0" and module.reports(QUERY)[-1] == map_dp(*new_map)
+    assert chip.drives(1, 3) is None and chip.drives(0, 4) == 0 and chip.input_only(*RELAY[:2])
+
+    step("the module goes silent: each output takes its safe state")
+    module.ask(DELIVER, dp(1, 1), reply=REPORT)
+    chip.run(36_000)
+    assert chip.drives(1, 3) is None and chip.drives(0, 4) == 1
+    module.live(500)                        # heard again: take the reports it sends
+
+    step("a map with a UART, programming or reset pin is refused, the one in use stays")
+    for pin in (0x02, 0x06, 0x07, 0x16, 0x20, 0x30):
+        module.send(DELIVER, map_dp(KEEP, pin, OUT, 0, 0))
+        assert module.expect(REPORT) == map_dp(REFUSED), hex(pin)
+    assert bytes(chip.flash[MAP:MAP + 128]) == stored and module.reports(QUERY)[-1] == map_dp(*new_map)
+    assert not chip.touched & {(0, 2), (1, 6)}
+
+    step("a map on trial: not stored, and no output on for more than 2 s")
+    module.set_map(TRY, 0x17, OUT, 0, 0)
+    assert bytes(chip.flash[MAP:MAP + 128]) == stored
+    assert chip.input_only(1, 7), "off drives nothing on trial"
+    module.ask(DELIVER, dp(1, 1), reply=REPORT)
+    start = chip.now
+    assert module.expect(REPORT, 3000) == dp(1, 0) and chip.input_only(1, 7)
+    print(f"   off after {(chip.now - start) / MS:.0f} ms")
+    assert 1900 <= (chip.now - start) / MS <= 2100
+
+    step("something else holds an output at the other level: it is let go")
+    module.set_map(*DEFAULT)
+    module.ask(DELIVER, dp(1, 1), reply=REPORT)
+    chip.forced[RELAY[:2]] = 1 - RELAY[2]
+    assert module.expect(REPORT, 100) == dp(1, 0)
+    assert chip.input_only(*RELAY[:2])
+    del chip.forced[RELAY[:2]]
+
+    step("a stored map that does not check out: nothing is driven")
+    chip.flash[MAP + 2] ^= 1
+    chip.power_cycle()
+    module.pos = len(chip.tx)
+    chip.run(1000)
+    module.hello()
+    assert module.reports(QUERY) == [map_dp(CORRUPT)]
+    module.send(DELIVER, dp(1, 1))
+    assert module.expect(REPORT) == map_dp(CORRUPT)
+    assert all(chip.input_only(p, b) for p in (0, 1) for b in range(8) if (p, b) not in ((0, 6), (0, 7)))
+
+    step("the universal build: neither image touches a pin until a map says so")
+    build("1.0.0", "universal")
+    chip = Chip((UNIVERSAL / "boot.bin").read_bytes(), (UNIVERSAL / "aprom.bin").read_bytes(), relay=RELAY)
+    chips.append(chip)
+    module = Module(chip)
+    chip.run(1000)
+    assert module.hello() == "1.0.0" and b'"p":"n76e003_io"' in module.ask(PRODUCT)
+    assert module.reports(QUERY) == [map_dp(KEEP)]
+    module.send(DELIVER, dp(1, 1))
+    assert module.expect(REPORT) == map_dp(KEEP)
+    module.update((UNIVERSAL / "update.bin").read_bytes())      # the bootloader too
+    assert module.hello() == "1.0.0"
+    assert chip.touched == set(), chip.touched
+    one = (KEEP, 0x13, OUT, 0, 0)
+    assert module.set_map(*one) == [dp(1, 0), map_dp(*one)]
+    assert chip.touched == {(1, 3)}
 
     bites = [c for chip in chips for _, c, _ in chip.resets if c == "watchdog"]
     assert len(bites) == 1, "only the one provoked"

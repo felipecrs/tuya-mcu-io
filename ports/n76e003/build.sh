@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Build the N76E003 / MS51XB9AE images into build/n76e003:
+# Build the N76E003 / MS51XB9AE images:
 #
-#   ./ports/n76e003/build.sh VERSION
+#   ./ports/n76e003/build.sh VERSION             DY-CK400A, into build/n76e003
+#   ./ports/n76e003/build.sh VERSION universal   any board, into build/n76e003-universal
 #
 # full-n76e003.bin and full-ms51.bin (the whole chip), or boot.bin (LDROM),
 # aprom.bin (APROM) and icp-config.json, are for a programmer; update.bin and
@@ -10,20 +11,25 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-VERSION=${1:?usage: build.sh VERSION}
+VERSION=${1:?usage: build.sh VERSION [universal]}
 [[ $VERSION =~ ^[0-9A-Za-z._+-]{1,15}$ ]] || { echo "bad version: $VERSION" >&2; exit 1; }
 PORT=ports/n76e003
-OUT=build/n76e003
+case ${2:-} in
+    "") CONFIG=$PORT OUT=build/n76e003 ;;
+    universal) CONFIG=$PORT/universal OUT=build/n76e003-universal ;;
+    *) echo "unknown variant: $2" >&2; exit 1 ;;
+esac
 # the last 8 bytes of XRAM carry the application's request to the bootloader
 MEM="-mmcs51 --model-small --iram-size 256 --xram-size 0x2F8"
 
-image() {   # NAME CORE_SOURCE CODE_SIZE FLAG
-    local name=$1 core=$2 size=$3 flag=$4 src rel rels=()
+image() {   # NAME CODE_SIZE FLAG CORE_SOURCE...
+    local name=$1 size=$2 flag=$3 src rel rels=()
+    shift 3
 
     mkdir -p "$OUT/$name"
-    for src in "$PORT/port.c" core/link.c "core/$core"; do   # main() first
+    for src in "$PORT/port.c" core/link.c "$@"; do   # main() first
         rel=$OUT/$name/$(basename "$src" .c).rel
-        sdcc $MEM --opt-code-size "$flag" "-I$PORT" -Icore -c "$src" -o "$rel"
+        sdcc $MEM --opt-code-size "$flag" "-I$CONFIG" "-I$PORT" -Icore -c "$src" -o "$rel"
         rels+=("$rel")
     done
     sdcc $MEM --code-size "$size" "${rels[@]}" -o "$OUT/$name/$name.ihx"
@@ -34,9 +40,10 @@ image() {   # NAME CORE_SOURCE CODE_SIZE FLAG
     fi
 }
 
-image boot boot.c 4096 -DBOOTLOADER
-image app app.c 0x2F60 "-DFW_VERSION=\"$VERSION\""
-python3 tools/mkimage.py "$PORT/config.h" "$VERSION" "$OUT/update.bin" \
+image boot 4096 -DBOOTLOADER core/boot.c
+# below the pin map's page and the footer
+image app 0x2EE0 "-DFW_VERSION=\"$VERSION\"" core/app.c core/map.c
+python3 tools/mkimage.py <(cat "$CONFIG/config.h" "$PORT/chip.h") "$VERSION" "$OUT/update.bin" \
     --code "$OUT/app.bin" --manifest "$OUT/manifest.json" --programmer "$OUT/aprom.bin"
 cp "$PORT/icp-config.json" "$OUT/"
 # Whole-chip images, for programmers that restore full dumps: the APROM, the
