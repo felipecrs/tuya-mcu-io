@@ -59,14 +59,15 @@ Change the ESPHome config before you flash the chip. One written for the stock M
 
 ## Flash it with a programmer that restores whole chips
 
-Such a programmer takes one file holding the whole chip: the flash, then the 5 config bytes. The build writes one per chip, because the N76E003 has 18 KB of flash and the MS51XB9AE 16 KB. Don't give it `aprom.bin` or `boot.bin` alone: the chip would not start this firmware.
+Such a programmer takes one file holding the whole chip: the flash, then the 5 config bytes. The build writes one per chip, because the N76E003 has 18 KB of flash and the MS51XB9AE 16 KB. Don't give it `aprom.bin`, `boot.bin` or the other chip's file. A programmer may write such a file to the application area only and report success. The chip then runs without the bootloader, and the checks at the end still pass.
 
 First do the three checks under [Wiring](#wiring). If the programmer powers the chip, the board must have no other supply.
 
 1. Read the chip and save the dump on your computer. It is the only copy of the stock firmware. Note which chip the programmer reports. [Look at the dump](#look-at-a-stock-dump) before you erase anything.
-2. Check the two guessed pins, as in step 3 below. Set them in `config.h` and build.
+2. Check the two guessed pins, as in step 3 below. Set them in `config.h`, build, and copy the new `update.bin` and `manifest.json` to your ESPHome folder.
 3. Flash `full-n76e003.bin` or `full-ms51.bin`, the one for your chip.
-4. Check the board as in step 6 below.
+4. Read the chip again. The config bytes, the last 5 of the dump, must be `7F FB EF FF 0F`.
+5. Check the board as in step 6 below.
 
 To go back to the stock firmware, flash the dump you saved. If the chip reports that it is locked, nothing can be read, and flashing erases the stock firmware for good.
 
@@ -129,7 +130,7 @@ The first two only read the chip. Do not skip them: the stock firmware cannot be
 
    If it says the chip is locked, the firmware cannot be saved. Stop here and decide: **every write command of this tool, `-c` alone included, then erases the whole chip without asking.**
 
-3. Check the two guessed pins. With a multimeter, find which chip pin the contact reaches and how pin 6 drives the relay. Set them in `config.h` and build again.
+3. Check the two guessed pins. With a multimeter, find which chip pin the contact reaches and how pin 6 drives the relay. Set them in `config.h`, build again, and copy the new files to the Pi and to your ESPHome folder.
 
 4. Erase and write:
 
@@ -141,7 +142,7 @@ The first two only read the chip. Do not skip them: the stock firmware cannot be
 
 6. Disconnect the Pi, leave the gate motor disconnected, and power the board. ESPHome should find product `ck400a_io`, version `1.0.0`. Check that Contact follows the contact, and that the relay clicks only when you press **Press** and lets go after a second. Then connect the gate.
 
-To go back to the stock firmware, run `-w stock-a.bin -l stock-a-ldrom.bin -c stock-a-config.json` (leave `-l` out if you got no LDROM file), then run step 1 again and compare the config bytes with the first ones.
+To go back to the stock firmware, run `-w stock-a.bin -l stock-a-ldrom.bin -c stock-a-config.json` (leave `-l` out if you got no LDROM file), then run step 1 again. The saved config file drops some bits, the reset pin setting among them. If the config bytes differ from your first reading, restore with a programmer that takes whole-chip images instead: the file is `stock-a.bin`, then `stock-a-ldrom.bin`, then the 5 config bytes you read first.
 
 If step 1 finds no chip, check the wiring. A chip with its reset pin disabled is harder to reach. JesseMcL's [flashing script](https://github.com/JesseMcL/GL-C-301W_ESPHome/blob/83a6a3c/mcu/scripts/pi_flash.py) for such a board has you power it up while the tool keeps retrying. None of this is tested here.
 

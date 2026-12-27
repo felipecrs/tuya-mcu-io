@@ -14,10 +14,10 @@ Many [Tuya](https://developer.tuya.com/) devices keep their logic in a second ch
 
 ## Use it on a DY-CK400A
 
-The DY-CK400A garage door opener is the one device with a chip port so far. Read the warning above first.
+The DY-CK400A garage door opener is the one device with a chip port so far. Read the warning above first, and don't operate the gate from ESPHome or Home Assistant while you do this.
 
-1. Build the MCU firmware: [ports/n76e003](ports/n76e003/).
-2. Copy `manifest.json` and `update.bin` from `build/n76e003/` into your ESPHome config folder.
+1. Read the chip and save its stock firmware, then trace the two guessed pins and set them in `config.h`. [ports/n76e003](ports/n76e003/) has the steps.
+2. Build the MCU firmware and copy `manifest.json` and `update.bin` from `build/n76e003/` into your ESPHome config folder. ESPHome builds that image into the module's firmware, so after a change to `config.h`, build with a new version number, copy both files and install again.
 3. Install this config on the opener's Wi-Fi module. It includes [`dy-ck400a.yaml`](dy-ck400a.yaml) as an ESPHome [package](https://esphome.io/components/packages/):
 
    ```yaml
@@ -43,7 +43,9 @@ The DY-CK400A garage door opener is the one device with a chip port so far. Read
 
 4. Flash the MCU with a programmer, as the port's README describes. Don't press **Install** on **MCU firmware** before that: what the stock firmware does with an update has not been tried.
 
-You get a garage door cover, a **Press** button, the **Contact** sensor and the **MCU firmware** update. The config needs ESPHome 2026.12 or newer. It has no fallback access point, so add [`wifi.ap`](https://esphome.io/components/wifi/#access-point-mode) with a password and [`captive_portal`](https://esphome.io/components/captive_portal/) if you want one.
+You get a garage door cover, a **Press** button, the **Contact** sensor and the **MCU firmware** update. **Press** does nothing until the MCU has reported, which the stock firmware does only when the contact changes. The contact reads "open" until the gate is shut, so a second **Close** while it closes presses again and stops the gate. If you go back to the stock MCU firmware, put your old ESPHome config back too.
+
+The package needs ESPHome 2026.12 or newer and sets no password or key. Keep the `api` and `ota` lines, or anyone on your network can operate the gate and replace the firmware. If the firmware on the module now has no [API encryption](https://esphome.io/components/api/), ESPHome refuses the first over-the-air install: leave the `ota` lines out that one time. There is no fallback access point, so add [`wifi.ap`](https://esphome.io/components/wifi/#access-point-mode) with a password and [`captive_portal`](https://esphome.io/components/captive_portal/) if you want one.
 
 ## Run the test
 

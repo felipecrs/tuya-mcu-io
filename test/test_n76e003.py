@@ -146,9 +146,11 @@ def step(text):
 
 def main():
     step("the config bytes are the ones the emulator stands for")
-    assert ICP["boot_from_ldrom"] and ICP["ldrom_size"] == 4096, "the bootloader runs after a reset"
-    assert ICP["WDT_enable"] and ICP["WDT_keep_active"], "the watchdog, running in Idle too"
-    assert not ICP["lock"]
+    # the whole file, because build.sh writes its bytes into the whole-chip images:
+    # change one and the bytes there and below must follow
+    assert ICP == {"lock": False, "boot_from_ldrom": True, "ldrom_size": 4096, "OCD_enable": False,
+                   "brownout_detect": True, "brownout_reset": True, "brownout_voltage": 2.7,
+                   "brownout_inhibits_IAP": True, "WDT_enable": True, "WDT_keep_active": True}
 
     step("build 1.1.0, then 1.0.0")
     build("1.1.0")
