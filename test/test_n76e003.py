@@ -139,7 +139,7 @@ def step(text):
 def main():
     step("the config bytes are the ones the emulator stands for")
     assert ICP["boot_from_ldrom"] and ICP["ldrom_size"] == 4096, "the bootloader runs after a reset"
-    assert ICP["WDT_enable"] and ICP["WDT_keep_active"], "the watchdog, also in Idle"
+    assert ICP["WDT_enable"] and ICP["WDT_keep_active"], "the watchdog, running in Idle too"
     assert not ICP["lock"]
 
     step("build 1.1.0, then 1.0.0")
@@ -247,7 +247,7 @@ def main():
     chip.wdt_worst = 0
     module.update(big)
     assert chip.resets[-1][1:] == ("software", "app") and module.hello() == "1.0.0"
-    print(f"   longest the watchdog ran without a clear: {chip.wdt_worst / MS:.0f} ms (it bites after 1213 ms)")
+    print(f"   longest time without feeding the watchdog: {chip.wdt_worst / MS:.0f} ms (it bites after 1213 ms)")
     assert chip.wdt_worst < 900 * MS
 
     step("a release the module never hears: back to the bootloader after 90 s")

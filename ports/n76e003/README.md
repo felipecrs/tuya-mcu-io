@@ -46,7 +46,7 @@ Needs [SDCC](https://sdcc.sourceforge.net/) (tested with 4.5.0) and Python 3.
 
 The application reaches the bootloader with a software reset that selects LDROM, and the bootloader starts the application with one that selects APROM. Every other reset lands in the bootloader.
 
-The chip also clears the watchdog each time the CPU goes to sleep or wakes, so it catches a program that hangs. If only the 1 ms timer stopped, which would disable the relay's 1 s limit, it would reset the chip only once the serial line was quiet for 1.6 s.
+The firmware feeds the watchdog once a millisecond, so a hang or a stopped timer resets the chip. The N76E003 also clears it each time the CPU goes to sleep or wakes (the MS51 manual does not say so). On that chip, a stopped timer, which would disable the relay's 1 s limit, resets it only once the serial line is quiet for 1.6 s.
 
 ## The ESPHome side
 

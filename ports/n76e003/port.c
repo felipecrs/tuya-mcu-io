@@ -327,12 +327,12 @@ void main(void)
         if (ticks != done) {
             done++;
             core_tick();
-            wdt_feed();                 /* for a loop too busy to sleep */
+            wdt_feed();                 /* only here: a stopped tick ends the feeding */
             idle = 0;
         }
-        /* Sleep until the next interrupt. The chip clears the watchdog going
-         * in and coming out (datasheet 11.1): it bites a loop that stops going
-         * round, and a stopped tick only once the UART is quiet too */
+        /* Sleep until the next interrupt. The N76E003 also clears the watchdog
+         * going in and coming out (its datasheet 11.1), so there a stopped
+         * tick resets it only once the UART is quiet too */
         if (idle)
             PCON |= PCON_IDL;
     }

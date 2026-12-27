@@ -7,6 +7,9 @@ watchdog, idle mode and the resets. Anything else raises, so the firmware
 cannot lean on something this does not model.
 
 It is a model from the datasheet, not the chip: see ports/n76e003/README.md.
+One thing is left out on purpose: the N76E003 also clears the watchdog on
+entering and leaving Idle. The MS51 manual does not say that chip does, so the
+firmware has to feed it without that help.
 """
 import random
 
@@ -84,7 +87,7 @@ class Chip:
         self.relay_log = []             # (ms, the pin can energize the relay)
         self.resets = []                # (ms, cause, "boot" or "app")
         self.cut_after = None           # lose power after so many programmed bytes
-        self.wdt_worst = 0              # longest the watchdog ran without a clear, in clocks
+        self.wdt_worst = 0              # longest time the watchdog ran unfed, in clocks
         self.fed_at = 0
         self.rx_lost = 0                # bytes that came while the last one was not read
         self.sp_max = 0
@@ -115,7 +118,7 @@ class Chip:
         self._pins()
 
     def _unfed(self):
-        """The watchdog starts over (fed, reset, Idle): note how long it had run"""
+        """The watchdog starts over, fed or reset: note how long it had run"""
         self.wdt_worst = max(self.wdt_worst, self.now - self.fed_at)
         self.fed_at = self.now
 
@@ -194,7 +197,6 @@ class Chip:
             self._pins()
         elif a == PCON and v & 0x01:
             self.idle = True
-            self._unfed()                       # going into Idle clears the watchdog
             self.sfr[a - 0x80] = v & ~0x01
         elif a == PCON and v & 0x02:
             raise Fault("power down")
@@ -594,8 +596,6 @@ class Chip:
         while self.now < end:
             self._events()
             if self._interrupt():
-                if self.idle:                   # and so does coming out
-                    self._unfed()
                 self.idle = False
                 continue
             if self.idle:
