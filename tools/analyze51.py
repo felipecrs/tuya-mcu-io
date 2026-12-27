@@ -3,8 +3,9 @@
 usage: python -I analyze51.py IMAGE [LDROM_IMAGE] [--list] [--entries]
        python -I analyze51.py --selftest
 
-IMAGE is an APROM dump (raw or Intel HEX), LDROM_IMAGE the LDROM dump. Nothing is
-executed: the script only decodes bytes.
+IMAGE is an APROM dump (raw or Intel HEX), LDROM_IMAGE the LDROM dump. IMAGE can also
+be the ESP32 programmer's single file (the whole flash, then the 5 config bytes), passed
+alone. Nothing is executed: the script only decodes bytes.
 
 Reports, per image: TA-protected writes (reset into LDROM, flash enables), IAP
 command codes (erase/program), 55 AA frame constants, and every command switch
@@ -402,6 +403,12 @@ def near(c, seen, start, targets, limit=150):
     return None
 
 
+def tuya_switches(r):
+    """Switches whose cases are command values. A jump table's keys are indexes: its lowest case is unknown."""
+    return [cases for _, kind, cases, _ in r["switches"]
+            if not kind.startswith("jump") and sum(v in CMDS for v in cases) >= 3]
+
+
 def goals(r):
     c, seen = r["code"], r["seen"]
     bs = {p: "reset into LDROM" for p, t in r["ta"] if re.match(r"(ORL|MOV) CHPCON,#", t) and int(t[-4:], 16) & 2}
@@ -409,9 +416,7 @@ def goals(r):
     erase.update({site: "APROM page erase" for site, _, vals in r["passed"] if 0x22 in vals})
     what = {**erase, **bs}
     out = []
-    for _, _, cases, _ in r["switches"]:
-        if sum(v in CMDS for v in cases) < 3:
-            continue
+    for cases in tuya_switches(r):
         hits = [(v, near(c, seen, t, what)) for v, t in sorted(cases.items())]
         hits = [(v, at, what[at]) for v, at in hits if at is not None]
         if hits and len(hits) < len(cases):              # every case reaching it = common exit code
@@ -419,7 +424,7 @@ def goals(r):
     return out
 
 
-def verdict(app, ld):
+def verdict(app, ld, no_ldrom=False):
     print("\n==== verdict")
     def chpcon(r, bit):
         return ", ".join("%#06x" % p for p, t in r["ta"]
@@ -430,13 +435,12 @@ def verdict(app, ld):
         codes = [code for _, code in r["iapcn"]] + [v for _, _, vals in r["passed"] for v in vals]
         return sorted({v for v in codes if v in (0x21, 0x22, 0x61, 0x62, 0xE1, 0xE2)})
     def updates(r):
-        return sorted({v for _, _, cases, _ in r["switches"] if sum(v in CMDS for v in cases) >= 3
-                       for v in cases if v in (0x0A, 0x0B)})
+        return sorted({v for cases in tuya_switches(r) for v in cases if v in (0x0A, 0x0B)})
     for label, r in (("APROM", app), ("LDROM", ld)):
         if r is None:
             print("  %s: not given" % label)
         elif not r["seen"]:
-            print("  %s: empty, no bootloader" % label)
+            print("  %s: empty%s" % (label, ", no bootloader" if label == "LDROM" else ""))
         else:
             print("  %s: handles %s; flash erase/program codes %s" % (
                 label, " and ".join("%#04x" % v for v in updates(r)) or "no 0x0A/0x0B that was decoded",
@@ -444,15 +448,20 @@ def verdict(app, ld):
             print("         selects LDROM boot (CHPCON.BS) at %s; software reset at %s%s" % (
                 chpcon(r, 0x02), chpcon(r, 0x80),
                 "; more CHPCON writes with a computed value: read them" if chpcon_other(r) else ""))
+            if any(kind.startswith("jump") and len(cases) >= 4 for _, kind, cases, _ in r["switches"]):
+                print("         jump tables are not counted here, their lowest case is unknown: read them above")
 
     # the bottom line, from the facts above
     boot = ld is not None and ld["seen"] and set(writes(ld)) & {0x21, 0x22} and any("0x55" in t for _, t in ld["frame"])
-    if boot:
+    if not (app["seen"] or ld and ld["seen"]):
+        print("\n  => nothing to analyse: no code was read. See above before erasing anything.")
+    elif boot:
         print("\n  => LDROM holds a serial bootloader that writes APROM. Decompile it for offset width, packet")
         print("     size and checks, and see which command in APROM resets into it (above).")
-    elif ld is None and chpcon(app, 0x02) != "none":
-        print("\n  => the application resets into LDROM, so there is probably a bootloader there. It was not")
-        print("     given: pass the -ldrom.bin file too.")
+    elif ld is None and not no_ldrom:
+        print("\n  => LDROM not given, so a bootloader there is not ruled out: pass the -ldrom.bin file too.")
+        if chpcon(app, 0x02) != "none":
+            print("     The application resets into LDROM, so there probably is one.")
     elif ld is not None and ld["seen"]:
         print("\n  => LDROM has code, but no 55 AA + APROM write was decoded there: decompile it to see what it is.")
     elif updates(app) and 0x22 in writes(app):
@@ -481,6 +490,18 @@ def selftest():
     seen = {0: 1, 1: 2, 3: 1, 4: 2, 6: 2, 8: 2, 10: 1}
     assert sorted(chains(d, seen)[0][2]) == [0, 1, 10], chains(d, seen)
     assert text(bytes.fromhex("75c7aa"), 0) == "MOV TA,#0xaa"
+    # jump table: entry 10 erases a page, which does not make it command 0x0A
+    j = bytearray(b"\x22" * 0x100)
+    for v in VECTORS[1:]:
+        j[v] = 0xFF
+    j[0:3] = b"\x02\x00\x90"
+    j[0x90:0x94] = b"\x90\x00\xa0\x73"  # MOV DPTR,#0x00A0; JMP @A+DPTR
+    for i in range(12):
+        j[0xA0 + 3 * i:0xA3 + 3 * i] = bytes([0x02, 0, 0xE0 if i == 10 else 0xD0 + i])
+    j[0xE0:0xE3] = b"\x75\xaf\x22"  # MOV IAPCN,#0x22
+    r = analyse(bytes(j))
+    assert len(r["switches"][0][2]) == 12 and r["iapcn"] == [(0xE0, 0x22)], r
+    assert not tuya_switches(r) and not goals(r), r["switches"]
     print("selftest ok")
 
 
@@ -490,13 +511,17 @@ def main(argv):
     paths = [a for a in argv if not a.startswith("--")]
     if not paths:
         sys.exit(__doc__)
-    images = [load(p) for p in paths]
+    images, no_ldrom = [load(p) for p in paths], False
     # the ESP32 programmer saves one file: the whole flash (LDROM at its end), then the 5 config bytes
     if len(images) == 1 and len(images[0]) - 5 in (8 << 10, 16 << 10, 18 << 10, 32 << 10):
         flash, cfg = images[0][:-5], images[0][-5:]
         ldrom = min(7 - (cfg[1] & 7), 4) * 1024
         print("programmer dump: config %s, %s, LDROM %d KB"
               % (cfg.hex(" "), "not locked" if cfg[0] & 2 else "LOCKED (the flash bytes mean nothing)", ldrom // 1024))
+        if not cfg[0] & 2:
+            print("  => nothing to analyse. Do NOT erase the chip: that destroys the stock firmware.")
+            return
+        no_ldrom = not ldrom
         images = [flash[:len(flash) - ldrom]] + ([flash[len(flash) - ldrom:]] if ldrom else [])
         paths = ["%s [APROM]" % paths[0], "%s [LDROM]" % paths[0]]
     if "--entries" in argv:
@@ -510,7 +535,7 @@ def main(argv):
         return
     app = report("APROM " + paths[0], images[0])
     ld = report("LDROM " + paths[1], images[1]) if len(images) > 1 else None
-    verdict(app, ld)
+    verdict(app, ld, no_ldrom)
 
 
 if __name__ == "__main__":

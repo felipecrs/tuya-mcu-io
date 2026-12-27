@@ -170,6 +170,12 @@ def main():
     two, one = analyze("aprom.bin", "boot.bin"), analyze("full-n76e003.bin")
     assert "programmer dump: config 7f fb ef ff 0f, not locked, LDROM 4 KB" in one
     assert two.split("==== verdict")[1] == one.split("==== verdict")[1]
+    assert "LDROM not given" in analyze("aprom.bin")
+    blank = BUILD / "blank.bin"
+    for config, locked in (("7ffbefff0f", False), ("7dfbefff0f", True)):    # CONFIG0 bit 1: lock
+        blank.write_bytes(b"\xff" * (18 << 10) + bytes.fromhex(config))
+        out = analyze("blank.bin")
+        assert "nothing to analyse" in out and ("LOCKED" in out) == locked, out
     assert "LDROM: handles 0x0a and 0x0b" in one and "LDROM holds a serial bootloader" in one
     assert "command 0x0a MCU UPDATE start   -> reset into LDROM" in two
     chips = []
