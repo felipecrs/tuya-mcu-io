@@ -63,7 +63,7 @@ Such a programmer takes one file holding the whole chip: the flash, then the 5 c
 
 First do the three checks under [Wiring](#wiring). If the programmer powers the chip, the board must have no other supply.
 
-1. Read the chip and save the dump on your computer. It is the only copy of the stock firmware. Note which chip the programmer reports.
+1. Read the chip and save the dump on your computer. It is the only copy of the stock firmware. Note which chip the programmer reports. [Look at the dump](#look-at-a-stock-dump) before you erase anything.
 2. Check the two guessed pins, as in step 3 below. Set them in `config.h` and build.
 3. Flash `full-n76e003.bin` or `full-ms51.bin`, the one for your chip.
 4. Check the board as in step 6 below.
@@ -144,6 +144,17 @@ The first two only read the chip. Do not skip them: the stock firmware cannot be
 To go back to the stock firmware, run `-w stock-a.bin -l stock-a-ldrom.bin -c stock-a-config.json` (leave `-l` out if you got no LDROM file), then run step 1 again and compare the config bytes with the first ones.
 
 If step 1 finds no chip, check the wiring. A chip with its reset pin disabled is harder to reach. JesseMcL's [flashing script](https://github.com/JesseMcL/GL-C-301W_ESPHome/blob/83a6a3c/mcu/scripts/pi_flash.py) for such a board has you power it up while the tool keeps retrying. None of this is tested here.
+
+## Look at a stock dump
+
+[`tools/analyze51.py`](../../tools/analyze51.py) reports how a dumped firmware handles updates: whether there is a bootloader, which serial commands reach it and what erases flash. It only reads the file. Give it the whole-chip dump, or the two files the Raspberry Pi tool saves:
+
+```sh
+python3 -I tools/analyze51.py dump.bin
+python3 -I tools/analyze51.py stock-a.bin stock-a-ldrom.bin
+```
+
+It decodes instructions without running them and misses what it cannot follow, so confirm its answer in a decompiler before you rely on it.
 
 ## Test
 

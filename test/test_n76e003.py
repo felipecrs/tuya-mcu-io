@@ -132,6 +132,14 @@ def image(version, code):
     return out.read_bytes()
 
 
+def analyze(*args):
+    """What tools/analyze51.py prints, run in the build folder"""
+    done = subprocess.run([sys.executable, "-I", str(ROOT / "tools/analyze51.py"), *args],
+                          cwd=BUILD, capture_output=True, text=True)
+    assert done.returncode == 0, done.stdout + done.stderr
+    return done.stdout
+
+
 def step(text):
     print(f"== {text}", flush=True)
 
@@ -155,6 +163,13 @@ def main():
         assert full[ldrom:-5] == boot.ljust(4096, b"\xff"), name
         # what nuvoprogpy makes of icp-config.json; the README explains each byte
         assert full[-5:] == bytes.fromhex("7ffbefff0f"), name
+    step("tools/analyze51.py reads these images as they are, from two files or one dump")
+    assert analyze("--selftest") == "selftest ok\n"
+    two, one = analyze("aprom.bin", "boot.bin"), analyze("full-n76e003.bin")
+    assert "programmer dump: config 7f fb ef ff 0f, not locked, LDROM 4 KB" in one
+    assert two.split("==== verdict")[1] == one.split("==== verdict")[1]
+    assert "LDROM: handles 0x0a and 0x0b" in one and "LDROM holds a serial bootloader" in one
+    assert "command 0x0a MCU UPDATE start   -> reset into LDROM" in two
     chips = []
 
     def fresh(aprom=factory):
