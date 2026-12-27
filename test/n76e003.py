@@ -70,10 +70,11 @@ class Fault(Exception):
 
 
 class Chip:
-    def __init__(self, ldrom, aprom, wdt_on=True):
+    def __init__(self, ldrom, aprom, relay=(1, 5, 1), wdt_on=True):
         self.ldrom = bytearray(ldrom.ljust(LDROM_SIZE, b"\xff"))
         self.flash = bytearray(aprom.ljust(APROM_SIZE, b"\xff"))
         assert len(self.ldrom) == LDROM_SIZE and len(self.flash) == APROM_SIZE
+        self.relay = relay              # (port, bit, the level that energizes it)
         self.wdt_on = wdt_on
         self.random = random.Random(1)  # what the RAM holds after power on
         self.now = 0                    # clocks since the start of the test
@@ -83,7 +84,7 @@ class Chip:
         self.relay_log = []             # (ms, the pin can energize the relay)
         self.resets = []                # (ms, cause, "boot" or "app")
         self.cut_after = None           # lose power after so many programmed bytes
-        self.wdt_worst = 0              # longest time the watchdog ran unfed, in clocks
+        self.wdt_worst = 0              # longest the watchdog ran without a clear, in clocks
         self.fed_at = 0
         self.rx_lost = 0                # bytes that came while the last one was not read
         self.sp_max = 0
@@ -114,7 +115,7 @@ class Chip:
         self._pins()
 
     def _unfed(self):
-        """The watchdog starts over, fed or reset: note how long it had run"""
+        """The watchdog starts over (fed, reset, Idle): note how long it had run"""
         self.wdt_worst = max(self.wdt_worst, self.now - self.fed_at)
         self.fed_at = self.now
 
@@ -127,8 +128,12 @@ class Chip:
         return self._mode(port, bit) == 2
 
     def _pins(self):
-        """Watch P1.5: quasi-bidirectional or push-pull with the latch at 1"""
-        on = self._mode(1, 5) in (0, 1) and bool(self.sfr[P1 - 0x80] & 0x20)
+        """Watch the relay pin: does the chip drive it to the level that energizes?"""
+        port, bit, level = self.relay
+        mode = self._mode(port, bit)
+        latch = self.sfr[(P0 if port == 0 else P1) - 0x80] >> bit & 1
+        # not input only, and open drain can only pull low
+        on = mode != 2 and latch == level and not (mode == 3 and level)
         if not self.relay_log or self.relay_log[-1][1] != on:
             self.relay_log.append((self.now / MS, on))
 
@@ -185,10 +190,11 @@ class Chip:
             self.t0_at = None
         elif a in (TH0, TL0) and self.sfr[TCON - 0x80] & 0x10:
             self._timer0_start()
-        elif a in (P1, P1M1, P1M2):
+        elif a in (P0, P0M1, P0M2, P1, P1M1, P1M2):
             self._pins()
         elif a == PCON and v & 0x01:
             self.idle = True
+            self._unfed()                       # going into Idle clears the watchdog
             self.sfr[a - 0x80] = v & ~0x01
         elif a == PCON and v & 0x02:
             raise Fault("power down")
@@ -588,6 +594,8 @@ class Chip:
         while self.now < end:
             self._events()
             if self._interrupt():
+                if self.idle:                   # and so does coming out
+                    self._unfed()
                 self.idle = False
                 continue
             if self.idle:

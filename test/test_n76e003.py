@@ -6,11 +6,10 @@
 The test plays the Wi-Fi module: it speaks the serial protocol to the chip,
 moves the contact and watches the relay pin and the flash.
 """
-import os
-import shutil
+import json
+import re
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -20,7 +19,19 @@ ROOT = Path(__file__).resolve().parent.parent
 BUILD = ROOT / "build" / "n76e003"
 REGION = 0x2F80
 CONFIRM = REGION + 16
-RELAY, CONTACT = (1, 5), (1, 7)
+
+CONFIG_H = (ROOT / "ports/n76e003/config.h").read_text()
+ICP = json.loads((ROOT / "ports/n76e003/icp-config.json").read_text())
+
+
+def setting(name):
+    """A number from the port's config.h, so that moving a pin moves the test"""
+    return int(re.search(rf"#define\s+{name}\s+(\d+)", CONFIG_H).group(1))
+
+
+RELAY = setting("RELAY_PORT"), setting("RELAY_BIT"), setting("RELAY_ON_LEVEL")
+CONTACT = setting("CONTACT_PORT"), setting("CONTACT_BIT")
+OPEN = setting("CONTACT_OPEN_LEVEL")
 
 HEARTBEAT, PRODUCT, CONF, WIFI, DELIVER, REPORT, QUERY, OTA_START, OTA_DATA = 0, 1, 2, 3, 6, 7, 8, 10, 11
 
@@ -106,9 +117,9 @@ def relay_on_times(chip):
 
 
 def build(version):
-    env = dict(os.environ)
-    subprocess.run(["bash", str(ROOT / "ports/n76e003/build.sh"), version], check=True, env=env,
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    done = subprocess.run(["bash", str(ROOT / "ports/n76e003/build.sh"), version], capture_output=True, text=True)
+    if done.returncode:
+        sys.exit(done.stdout + done.stderr)
 
 
 def image(version, code):
@@ -126,6 +137,11 @@ def step(text):
 
 
 def main():
+    step("the config bytes are the ones the emulator stands for")
+    assert ICP["boot_from_ldrom"] and ICP["ldrom_size"] == 4096, "the bootloader runs after a reset"
+    assert ICP["WDT_enable"] and ICP["WDT_keep_active"], "the watchdog, also in Idle"
+    assert not ICP["lock"]
+
     step("build 1.1.0, then 1.0.0")
     build("1.1.0")
     new = (BUILD / "update.bin").read_bytes()
@@ -134,8 +150,8 @@ def main():
     chips = []
 
     def fresh(aprom=factory):
-        chip = Chip(boot, aprom)
-        chip.external[CONTACT] = 0          # gate closed
+        chip = Chip(boot, aprom, relay=RELAY)
+        chip.external[CONTACT] = 1 - OPEN   # gate closed
         chips.append(chip)
         return chip, Module(chip)
 
@@ -150,9 +166,9 @@ def main():
     assert relay_on_times(chip) == [], "the relay stayed off through both starts"
 
     step("the contact opens and closes")
-    for level in (1, 0):
+    for level, is_open in ((OPEN, 1), (1 - OPEN, 0)):
         chip.external[CONTACT] = level
-        assert module.expect(REPORT, 100) == dp(101, level)
+        assert module.expect(REPORT, 100) == dp(101, is_open)
 
     step("switch the relay on: it goes off after 1000 ms")
     assert module.ask(DELIVER, dp(1, 1), reply=REPORT) == dp(1, 1)
@@ -231,7 +247,7 @@ def main():
     chip.wdt_worst = 0
     module.update(big)
     assert chip.resets[-1][1:] == ("software", "app") and module.hello() == "1.0.0"
-    print(f"   longest time without feeding the watchdog: {chip.wdt_worst / MS:.0f} ms (it bites after 1213 ms)")
+    print(f"   longest the watchdog ran without a clear: {chip.wdt_worst / MS:.0f} ms (it bites after 1213 ms)")
     assert chip.wdt_worst < 900 * MS
 
     step("a release the module never hears: back to the bootloader after 90 s")
