@@ -1,0 +1,12 @@
+{
+    "lock": false,
+    "boot_from_ldrom": true,
+    "ldrom_size": 4096,
+    "OCD_enable": false,
+    "brownout_detect": true,
+    "brownout_reset": true,
+    "brownout_voltage": 2.7,
+    "brownout_inhibits_IAP": true,
+    "WDT_enable": true,
+    "WDT_keep_active": true
+}

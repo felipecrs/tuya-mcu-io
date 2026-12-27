@@ -23,6 +23,7 @@ def main():
     ap.add_argument("out", type=Path)
     ap.add_argument("--code", type=Path)
     ap.add_argument("--manifest", type=Path)
+    ap.add_argument("--programmer", type=Path, help="write the flash as a programmer needs it: with the record")
     a = ap.parse_args()
 
     config = a.config.read_text()
@@ -45,6 +46,9 @@ def main():
     if len(image) > region:
         ap.error(f"the image is {len(image)} bytes, APP_REGION_SIZE is {region}")
     a.out.write_bytes(image)
+    if a.programmer:
+        # the record (core/boot.h: the footer's first 12 bytes) in the page after the region
+        a.programmer.write_bytes(image.ljust(region, b"\xff") + footer[:12])
 
     if a.manifest:
         ota = {"path": a.out.name, "md5": hashlib.md5(image).hexdigest(), "size": len(image)}

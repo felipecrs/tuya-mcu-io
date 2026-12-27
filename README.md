@@ -1,7 +1,7 @@
 # Tuya MCU I/O firmware
 
 > [!WARNING]
-> No real chip has run this firmware. Only the chip-independent part exists, and it has run on a PC against a simulated MCU. There is no port to any device's chip yet, so you can't install it on a device.
+> No real chip has run this firmware. It has run on a PC: the chip-independent part against a simulated MCU, and the one chip port, for [Nuvoton N76E003 and MS51XB9AE](ports/n76e003/), on an emulator. Treat installing it on a device as untested work.
 
 Many [Tuya](https://developer.tuya.com/) devices keep their logic in a second chip, the MCU, which the Wi-Fi module only talks to over serial. With [ESPHome](https://esphome.io/) on the module you get whatever that MCU chooses to expose. This firmware reduces the MCU to inputs, outputs and failsafes, so every behaviour is written in ESPHome and MCU updates go over the air.
 
@@ -35,9 +35,9 @@ A port provides a `config.h` (see `sim/config.h`, with at least one output and o
 - leave the outputs off while the chip is in reset and in the bootloader
 - report the same version to `app_init()` as `tools/mkimage.py` writes in the image footer
 
-The core compiles with GCC, with [SDCC](https://sdcc.sourceforge.net/) for [8051](https://en.wikipedia.org/wiki/Intel_MCS-51) and [STM8](https://en.wikipedia.org/wiki/STM8), and for [Cortex-M0](https://en.wikipedia.org/wiki/ARM_Cortex-M). It has not run on any of those chips.
+[`ports/n76e003`](ports/n76e003/) is one such port, for the DY-CK400A garage door opener, with its own build, flashing steps and test. The core also compiles with GCC, with [SDCC](https://sdcc.sourceforge.net/) for [STM8](https://en.wikipedia.org/wiki/STM8), and for [Cortex-M0](https://en.wikipedia.org/wiki/ARM_Cortex-M). It has not run on any real chip.
 
-An 8051 port has to use SDCC's small memory model, with `#define LINK_DATA_MEM __xdata` in `config.h`. Built with a minimal test HAL, the bootloader then takes 3.3 KB, and [Nuvoton](https://www.nuvoton.com/)'s small 8051 chips give it at most 4 KB (their LDROM). In the large model it doesn't fit.
+An 8051 port has to use SDCC's small memory model, with `#define LINK_DATA_MEM __xdata` in `config.h`. The N76E003 bootloader then takes 3.5 KB of the 4 KB its [Nuvoton](https://www.nuvoton.com/) chip can give it (the LDROM). In the large model it doesn't fit.
 
 ## Known limits
 
