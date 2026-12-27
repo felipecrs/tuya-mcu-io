@@ -12,6 +12,39 @@ Many [Tuya](https://developer.tuya.com/) devices keep their logic in a second ch
 - Updates: the bootloader takes Tuya's `0x0A`/`0x0B` upgrade commands and marks the application valid only after its CRC matches. An update cut off after its first data leaves the MCU in the bootloader, which reports every output off and waits for a retry. Cut off earlier, the old application runs again. ESPHome sends the image with the [`tuya_mcu_dfu`](https://github.com/JesseMcL/esphome_tuya_mcu_dfu) update entity.
 - Recovery: a new release is on trial until it proves itself. The module's datapoint query has to reach it, which takes both serial directions working, and it has to be still hearing the module `CONFIRM_AFTER_MS` later. If it isn't trusted within `CONFIRM_TIMEOUT_MS`, counted from the start and again from the query, the application restarts. Each start of a release on trial counts, and after three the bootloader keeps it out and waits for an update. This is meant to let you replace a release that is deaf or mute, or that hangs or crashes under the watchdog during its trial, without a programmer. The end-to-end test shows it for a deaf release, in the simulator.
 
+## Use it on a DY-CK400A
+
+The DY-CK400A garage door opener is the one device with a chip port so far. Read the warning above first.
+
+1. Build the MCU firmware: [ports/n76e003](ports/n76e003/).
+2. Copy `manifest.json` and `update.bin` from `build/n76e003/` into your ESPHome config folder.
+3. Install this config on the opener's Wi-Fi module. It includes [`dy-ck400a.yaml`](dy-ck400a.yaml) as an ESPHome [package](https://esphome.io/components/packages/):
+
+   ```yaml
+   substitutions:
+     name: gate
+     friendly_name: Gate
+
+   packages:
+     board: github://felipecrs/tuya-mcu-io/dy-ck400a.yaml@master
+
+   wifi:
+     ssid: !secret wifi_ssid
+     password: !secret wifi_password
+
+   api:
+     encryption:
+       key: !secret api_encryption_key
+
+   ota:
+     - id: !extend ota_esphome
+       encryption:
+   ```
+
+4. Flash the MCU with a programmer, as the port's README describes. Don't press **Install** on **MCU firmware** before that: what the stock firmware does with an update has not been tried.
+
+You get a garage door cover, a **Press** button, the **Contact** sensor and the **MCU firmware** update. The config needs ESPHome 2026.12 or newer. It has no fallback access point, so add [`wifi.ap`](https://esphome.io/components/wifi/#access-point-mode) with a password and [`captive_portal`](https://esphome.io/components/captive_portal/) if you want one.
+
 ## Run the test
 
 Needs Linux (on Windows, [WSL](https://learn.microsoft.com/en-us/windows/wsl/)) with [GCC](https://gcc.gnu.org/), [socat](http://www.dest-unreach.org/socat/), [uv](https://docs.astral.sh/uv/) and the [OpenSSL](https://www.openssl.org/) headers (`libssl-dev`).

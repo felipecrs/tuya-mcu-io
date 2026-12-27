@@ -1,0 +1,21 @@
+# dy-ck400a.yaml as a user's config includes it, but with this checkout's
+# component and the MCU image from `./ports/n76e003/build.sh`. CI compiles it.
+substitutions:
+  mcu_manifest: ../build/n76e003/manifest.json
+  tuya_mcu_io: ../esphome/components
+
+packages:
+  board: !include ../dy-ck400a.yaml
+
+wifi:
+  ssid: ci-network
+  password: ci-password
+
+# What a user adds on top has to merge with the package
+api:
+  encryption:
+    key: bm90LWEtc2VjcmV0LW9ubHktZm9yLWNpLTAxMjM0NTY=
+
+ota:
+  - id: !extend ota_esphome
+    encryption:

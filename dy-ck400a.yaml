@@ -1,0 +1,100 @@
+# ESPHome package for the Tuya DY-CK400A garage door opener with this
+# repository's firmware on its MCU. Your config includes it and adds Wi-Fi: see
+# README.md. Every entity has an id, so you can !extend or !remove it.
+substitutions:
+  name: tuya-dy-ck400a
+  friendly_name: Garage door
+  # The MCU firmware you built (ports/n76e003/README.md): copy manifest.json and
+  # update.bin next to your config
+  mcu_manifest: manifest.json
+  # Where the tuya_mcu_dfu component comes from
+  tuya_mcu_io: github://felipecrs/tuya-mcu-io@master
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  min_version: 2026.12.0
+
+# TYWE1S module: ESP8266EX with 2 MB flash
+esp8266:
+  board: esp_wroom_02
+
+# The MCU is on the serial port, so no logging over it
+logger:
+  baud_rate: 0
+
+api:
+
+ota:
+  - platform: esphome
+    id: ota_esphome
+
+external_components:
+  # TODO: use https://github.com/JesseMcL/esphome_tuya_mcu_dfu once it builds with
+  # ESPHome 2026.12, see esphome/components/tuya_mcu_dfu/README.md
+  - source: ${tuya_mcu_io}
+    components: [tuya_mcu_dfu]
+
+uart:
+  id: tuya_uart
+  tx_pin: GPIO15
+  rx_pin: GPIO13
+  baud_rate: 9600
+
+tuya:
+  id: tuya_mcu
+
+binary_sensor:
+  # On while the gate is open
+  - platform: tuya
+    id: contact
+    name: Contact
+    device_class: garage_door
+    sensor_datapoint: 101
+
+button:
+  # One press of the gate's button: the MCU holds the relay for 1 s
+  - platform: template
+    id: press
+    name: Press
+    on_press:
+      - lambda: "id(tuya_mcu).force_set_boolean_datapoint_value(1, true);"
+
+cover:
+  # The board behind the button starts, stops or reverses the motor on each press,
+  # so open and close press only when the contact shows the gate on the other
+  # side. To stop a moving gate, use Press.
+  - platform: template
+    id: garage_door
+    name: None  # the device's name
+    device_class: garage
+    assumed_state: true
+    # The contact is the only source of the state: a saved one may be stale
+    restore_mode: NO_RESTORE
+    lambda: |-
+      if (!id(contact).has_state())
+        return {};
+      return id(contact).state ? COVER_OPEN : COVER_CLOSED;
+    open_action:
+      - if:
+          condition:
+            lambda: "return id(contact).has_state() && !id(contact).state;"
+          then:
+            - button.press: press
+    close_action:
+      - if:
+          condition:
+            lambda: "return id(contact).has_state() && id(contact).state;"
+          then:
+            - button.press: press
+    # One press, like the gate's remote
+    toggle_action:
+      - button.press: press
+
+update:
+  - platform: tuya_mcu_dfu
+    id: mcu_firmware
+    name: MCU firmware
+    source: ${mcu_manifest}
+    # refuses a manifest built for another board (IMAGE_MAGIC in config.h)
+    chip_family: CK4A
