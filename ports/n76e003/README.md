@@ -6,7 +6,7 @@ For the Nuvoton [N76E003](https://www.nuvoton.com/products/microcontrollers/8bit
 - The universal one, for any other board: neither image touches a pin until ESPHome sends a map.
 
 > [!WARNING]
-> This has run on one DY-CK400A, which has opened and closed its gate once. Read [what was tested](#tested-on-a-real-board), and check your own board with the motor disconnected (step 6 below) before it drives a gate.
+> This has run on one DY-CK400A, which has opened and closed its gate twice. Read [what was tested](#tested-on-a-real-board), and check your own board with the motor disconnected (step 6 below) before it drives a gate.
 
 ## Pins
 
@@ -36,14 +36,14 @@ One DY-CK400A with an N76E003AQ20, on 2026-12-27. On the bench with the gate mot
 - An update over Wi-Fi with `tuya_mcu_dfu`.
 - The trial: loose power restarted the chip three times in the first minute, which left it in the bootloader (version `0.0.0`, datapoint 1 off, no datapoint 101). **Install** recovered it.
 
-Then, back on its gate, updated over Wi-Fi to the first build with the pin map (commit `e28f060`):
+Then, back on its gate, updated over Wi-Fi twice: to the first build with the pin map ([`e28f060`](https://github.com/felipecrs/tuya-mcu-io/commit/e28f06041ce31cc2a2db67516fca1307bb54503e)), and from that one to [`e85783d`](https://github.com/felipecrs/tuya-mcu-io/commit/e85783dd6b4e2085052db6e01f71c5246537a5dc). On both builds:
 
-- The update took about 8 s, and the gate did not move.
+- The gate did not move during the update. The first update took about 8 s.
 - The chip reported its built-in pin map on datapoint 200.
-- One open and one close, watched by the owner: datapoint 1 went on, then off after 0.9 s and 1.1 s. Driving the relay did not set off the release of a held pin.
-- The gate's sensor: Contact went on 0.5 s after the first press, and off 13 s after the second.
+- One open and one close, watched by the owner: datapoint 1 went on, then off after 0.9 to 1.12 s. Driving the relay did not set off the release of a held pin.
+- The gate's sensor followed: Contact went on 0.5 to 0.7 s after the first press, and off about 13 s after the second.
 
-Not tested yet: the changes to the application after `e28f060`, the universal build, the pin finder, a map stored from ESPHome, a held pin, a week of use, a power cut on the real gate or in the middle of an update, the watchdog, brown-out, the MS51XB9AE, flashing with the board on its own USB supply and the Raspberry Pi steps.
+Not tested yet: the universal build, the pin finder, a map stored from ESPHome, a held pin, a week of use, a power cut on the real gate or in the middle of an update, the watchdog, brown-out, the MS51XB9AE, flashing with the board on its own USB supply and the Raspberry Pi steps.
 
 ## Build
 

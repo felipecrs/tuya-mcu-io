@@ -1,7 +1,7 @@
 # Tuya MCU I/O firmware
 
 > [!WARNING]
-> This firmware has run on one real device, a DY-CK400A, which has opened and closed its gate once. It has not been through a week of use. See [what was tested](ports/n76e003/README.md#tested-on-a-real-board): the universal build, the pin finder and the latest changes have not run on a chip. Everything else has only run on a PC, against a simulated MCU and an emulator.
+> This firmware has run on one real device, a DY-CK400A, which has opened and closed its gate twice. It has not been through a week of use. See [what was tested](ports/n76e003/README.md#tested-on-a-real-board): the universal build and the pin finder have not run on a chip. Everything else has only run on a PC, against a simulated MCU and an emulator.
 
 Many [Tuya](https://developer.tuya.com/) devices keep their logic in a second chip, the MCU, which the Wi-Fi module only talks to over serial. With [ESPHome](https://esphome.io/) on the module you get whatever that MCU chooses to expose. This firmware reduces the MCU to inputs, outputs and failsafes, so every behaviour is written in ESPHome and MCU updates go over the air.
 
