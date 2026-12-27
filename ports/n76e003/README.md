@@ -31,7 +31,8 @@ One DY-CK400A with an N76E003AQ20, on 2026-12-27. On the bench with the gate mot
 - Flashing `full-n76e003.bin` onto the read-locked chip with a programmer that restores whole chips, which reported it flashed and verified.
 - The contact, with the sensor connector's two pins shorted (Closed) and open (Open). It is reported right after power-up, without waiting for a change.
 - A press from Home Assistant: the relay clicked, and datapoint 1 read on, then off 1.17 s later (the limit is 1 s).
-- Reading the chip back with the programmer, the board on USB power. It matched the flashed file except 16 bytes at `0x2F90`, the chip's own confirm and first-start marks.
+- Reading the chip back with the programmer. It matched the flashed file except 16 bytes at `0x2F90`, the chip's own confirm and first-start marks.
+- Reading the chip with the board on its own USB supply, only GND, DAT, CLK and RST connected and 3V3 unconnected. It read twice in a row, and the opener stayed online.
 - An update over Wi-Fi with `tuya_mcu_dfu`.
 - The trial: loose power restarted the chip three times in the first minute, which left it in the bootloader (version `0.0.0`, datapoint 1 off, no datapoint 101). **Install** recovered it.
 
@@ -42,7 +43,7 @@ Then, back on its gate, updated over Wi-Fi to the first build with the pin map (
 - One open and one close, watched by the owner: datapoint 1 went on, then off after 0.9 s and 1.1 s. Driving the relay did not set off the release of a held pin.
 - The gate's sensor: Contact went on 0.5 s after the first press, and off 13 s after the second.
 
-Not tested yet: the changes to the application after `e28f060`, the universal build, the pin finder, a map stored from ESPHome, a held pin, a week of use, a power cut on the real gate or in the middle of an update, the watchdog, brown-out, the MS51XB9AE and the Raspberry Pi steps.
+Not tested yet: the changes to the application after `e28f060`, the universal build, the pin finder, a map stored from ESPHome, a held pin, a week of use, a power cut on the real gate or in the middle of an update, the watchdog, brown-out, the MS51XB9AE, flashing with the board on its own USB supply and the Raspberry Pi steps.
 
 ## Build
 
@@ -89,7 +90,7 @@ Change the ESPHome config before you flash the chip. One written for the stock M
 
 Such a programmer takes one file holding the whole chip: the flash, then the 5 config bytes. The build writes one per chip, because the N76E003 has 18 KB of flash and the MS51XB9AE 16 KB. Don't give it `aprom.bin`, `boot.bin` or the other chip's file. A programmer may write such a file to the application area only and report success. The chip then runs without the bootloader, and the checks at the end still pass.
 
-First do the three checks under [Wiring](#wiring). Then power the board from its own USB supply and connect only GND, DAT, CLK and RST to J1, leaving 3V3 unconnected. On the board tested, the chip was read at once this way. Powered from the programmer's 3V3 instead, it did not answer with ground connected.
+First do the three checks under [Wiring](#wiring). Then power the board from its own USB supply and connect only GND, DAT, CLK and RST to J1, leaving 3V3 unconnected. This is tested for reading the chip, not for flashing it. On the one board tried, the programmer's 3V3 powered the board, and the flash went through only once the ground wire was disconnected. Don't copy that: the supply current then returns through the signal wires.
 
 1. Read the chip and note which chip the programmer reports. If it is not locked, save the dump on your computer, because it is the only copy of the stock firmware, and [look at it](#look-at-a-stock-dump) before you erase anything. If it is locked, there is nothing to save, and flashing erases the stock firmware for good. The one DY-CK400A read so far, on 2026-12-27, was locked.
 2. Check the pins and levels, as in step 3 below. If `config.h` needs a change, build again. Copy `update.bin` and `manifest.json` to your ESPHome folder.
@@ -129,9 +130,9 @@ Before connecting anything:
 
 1. Disconnect the board from the gate opener and from mains.
 2. With a multimeter, check that holes 2 to 5 reach the chip pins above.
-3. Power the board from its USB connector and measure the chip's supply (pin 5). The Pi's pins take 3.3 V at most. If the chip runs at 5 V, stop: DAT, CLK and RST then need level shifting, which this guide does not cover.
+3. Power the board and measure the chip's supply (pin 5). The Pi's pins take 3.3 V at most. If the chip runs at 5 V, stop: DAT, CLK and RST then need level shifting, which this guide does not cover.
 
-Leave the board on its own USB supply, and don't connect the Pi's 3.3 V pin.
+Don't connect the Pi's 3.3 V pin to a board that has its own supply.
 
 ### Steps, in this order
 
