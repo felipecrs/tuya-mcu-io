@@ -1,19 +1,20 @@
 # Tuya MCU I/O firmware
 
-Many [Tuya](https://developer.tuya.com/) devices keep their logic in a second chip, the MCU, which the Wi-Fi module only talks to over serial. With [ESPHome](https://esphome.io/) on the module you get whatever that MCU chooses to expose. This firmware reduces the MCU to inputs, outputs and failsafes, so every behaviour is written in ESPHome and MCU updates go over the air.
+> [!WARNING]
+> No real chip has run this firmware. Only the chip-independent part exists, and it has run on a PC against a simulated MCU. There is no port to any device's chip yet, so you can't install it on a device.
 
-So far only the chip-independent part exists, running on a PC against a simulated MCU. There is no chip port, and nothing has run on a device.
+Many [Tuya](https://developer.tuya.com/) devices keep their logic in a second chip, the MCU, which the Wi-Fi module only talks to over serial. With [ESPHome](https://esphome.io/) on the module you get whatever that MCU chooses to expose. This firmware reduces the MCU to inputs, outputs and failsafes, so every behaviour is written in ESPHome and MCU updates go over the air.
 
 ## What the MCU does
 
 - Outputs and inputs are boolean datapoints of [Tuya's serial protocol](https://developer.tuya.com/en/docs/iot/tuya-cloud-universal-serial-port-access-protocol?id=K9hhi0xxtn9cb) (output n is DP n, input n is DP 100+n), so ESPHome's [`tuya`](https://esphome.io/components/tuya/) switches and binary sensors work unchanged.
 - Failsafes: a maximum on-time per output, and a set state per output when the module goes silent. Both are fixed at build time, like the pin map.
 - Updates: the bootloader takes Tuya's `0x0A`/`0x0B` upgrade commands and marks the application valid only after its CRC matches. An update cut off after its first data leaves the MCU in the bootloader, which reports every output off and waits for a retry. Cut off earlier, the old application runs again. ESPHome sends the image with the [`tuya_mcu_dfu`](https://github.com/JesseMcL/esphome_tuya_mcu_dfu) update entity.
-- Recovery: a new release is on trial until it proves itself. The module's datapoint query has to reach it, which takes both serial directions working, and it has to be still hearing the module `CONFIRM_AFTER_MS` later. If that hasn't happened `CONFIRM_TIMEOUT_MS` after the start, or after the query, the application restarts. Each start of a release on trial counts, and after three the bootloader keeps it out and waits for an update. So a release that is deaf or mute, or that hangs or crashes under the watchdog during its trial, can be replaced without a programmer.
+- Recovery: a new release is on trial until it proves itself. The module's datapoint query has to reach it, which takes both serial directions working, and it has to be still hearing the module `CONFIRM_AFTER_MS` later. If it isn't trusted within `CONFIRM_TIMEOUT_MS`, counted from the start and again from the query, the application restarts. Each start of a release on trial counts, and after three the bootloader keeps it out and waits for an update. This is meant to let you replace a release that is deaf or mute, or that hangs or crashes under the watchdog during its trial, without a programmer. The end-to-end test shows it for a deaf release, in the simulator.
 
 ## Run the test
 
-Needs Linux (on Windows, WSL) with [GCC](https://gcc.gnu.org/), [socat](http://www.dest-unreach.org/socat/), [uv](https://docs.astral.sh/uv/) and the OpenSSL headers (`libssl-dev`).
+Needs Linux (on Windows, [WSL](https://learn.microsoft.com/en-us/windows/wsl/)) with [GCC](https://gcc.gnu.org/), [socat](http://www.dest-unreach.org/socat/), [uv](https://docs.astral.sh/uv/) and the [OpenSSL](https://www.openssl.org/) headers (`libssl-dev`).
 
 ```sh
 ./test.sh
@@ -36,7 +37,7 @@ A port provides a `config.h` (see `sim/config.h`, with at least one output and o
 
 The core compiles with GCC, with [SDCC](https://sdcc.sourceforge.net/) for [8051](https://en.wikipedia.org/wiki/Intel_MCS-51) and [STM8](https://en.wikipedia.org/wiki/STM8), and for [Cortex-M0](https://en.wikipedia.org/wiki/ARM_Cortex-M). It has not run on any of those chips.
 
-An 8051 port has to use SDCC's small memory model, with `#define LINK_DATA_MEM __xdata` in `config.h`. With a minimal HAL the bootloader then takes 3.3 KB of the 4 KB LDROM on Nuvoton's small 8051 chips; in the large model it doesn't fit.
+An 8051 port has to use SDCC's small memory model, with `#define LINK_DATA_MEM __xdata` in `config.h`. Built with a minimal test HAL, the bootloader then takes 3.3 KB, and [Nuvoton](https://www.nuvoton.com/)'s small 8051 chips give it at most 4 KB (their LDROM). In the large model it doesn't fit.
 
 ## Known limits
 
