@@ -3,7 +3,8 @@
 #
 #   ./ports/n76e003/build.sh VERSION
 #
-# boot.bin (LDROM) and aprom.bin (APROM) are for the programmer; update.bin and
+# full-n76e003.bin and full-ms51.bin (the whole chip), or boot.bin (LDROM),
+# aprom.bin (APROM) and icp-config.json, are for a programmer; update.bin and
 # manifest.json are what tuya_mcu_dfu installs over the air.
 # Needs sdcc and python3 (Debian/Ubuntu: apt install sdcc python3).
 set -euo pipefail
@@ -38,4 +39,16 @@ image app app.c 0x2F60 "-DFW_VERSION=\"$VERSION\""
 python3 tools/mkimage.py "$PORT/config.h" "$VERSION" "$OUT/update.bin" \
     --code "$OUT/app.bin" --manifest "$OUT/manifest.json" --programmer "$OUT/aprom.bin"
 cp "$PORT/icp-config.json" "$OUT/"
-wc -c "$OUT/boot.bin" "$OUT/app.bin" "$OUT/update.bin" "$OUT/aprom.bin"
+# Whole-chip images, for programmers that restore full dumps: the APROM, the
+# 4 KB LDROM, then CONFIG0..4 as icp-config.json means them (README)
+python3 - "$OUT" <<'PY'
+import pathlib
+import sys
+
+out = pathlib.Path(sys.argv[1])
+aprom, boot = (out / "aprom.bin").read_bytes(), (out / "boot.bin").read_bytes()
+for name, kb in (("full-n76e003.bin", 18), ("full-ms51.bin", 16)):
+    flash = aprom.ljust((kb - 4) * 1024, b"\xff") + boot.ljust(4096, b"\xff")
+    (out / name).write_bytes(flash + bytes.fromhex("7ffbefff0f"))
+PY
+wc -c "$OUT/boot.bin" "$OUT/app.bin" "$OUT/update.bin" "$OUT/aprom.bin" "$OUT"/full-*.bin

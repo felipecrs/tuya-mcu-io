@@ -147,6 +147,14 @@ def main():
     new = (BUILD / "update.bin").read_bytes()
     build("1.0.0")
     boot, factory = (BUILD / "boot.bin").read_bytes(), (BUILD / "aprom.bin").read_bytes()
+    step("the whole-chip images hold the same: APROM, 4 KB LDROM, config bytes")
+    for name, kb in (("full-n76e003.bin", 18), ("full-ms51.bin", 16)):
+        full, ldrom = (BUILD / name).read_bytes(), (kb - 4) * 1024
+        assert len(full) == kb * 1024 + 5, name
+        assert full[:ldrom] == factory.ljust(ldrom, b"\xff"), name
+        assert full[ldrom:-5] == boot.ljust(4096, b"\xff"), name
+        # what nuvoprogpy makes of icp-config.json; the README explains each byte
+        assert full[-5:] == bytes.fromhex("7ffbefff0f"), name
     chips = []
 
     def fresh(aprom=factory):

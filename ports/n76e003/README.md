@@ -27,6 +27,7 @@ Needs [SDCC](https://sdcc.sourceforge.net/) (tested with 4.5.0) and Python 3.
 
 | File in `build/n76e003/` | For |
 | --- | --- |
+| `full-n76e003.bin`, `full-ms51.bin` | A programmer that restores whole chips: everything below, in one file per chip |
 | `boot.bin` | The programmer: the bootloader, in the 4 KB LDROM |
 | `aprom.bin` | The programmer: the application and its validity record |
 | `icp-config.json` | The programmer: the config bytes |
@@ -50,37 +51,24 @@ The firmware feeds the watchdog once a millisecond, so a hang or a stopped timer
 
 ## The ESPHome side
 
-Change the ESPHome config before you flash the chip. One written for the stock MCU does not work with this firmware:
+Change the ESPHome config before you flash the chip. One written for the stock MCU does not work with this firmware. Use [the package](../../README.md#use-it-on-a-dy-ck400a), or change yours:
 
 - Remove `datapoint_query: false`, with the borrowed `tuya` component that provides it. A release is trusted only after the module's datapoint query. Without it the chip gives up after three tries of 90 s and stays in its bootloader, every output off, until the config is fixed and you install again.
 - A press is `true` on datapoint 1, and the relay lets go after 1 s. The stock MCU pressed on any write.
 - The stock MCU's countdown (datapoint 7) does not exist here.
 
-Keep your `uart:` block (9600 baud). The rest needs ESPHome 2026.12 or newer:
+## Flash it with a programmer that restores whole chips
 
-```yaml
-external_components:
-  - source: github://felipecrs/tuya-mcu-io
-    components: [tuya_mcu_dfu]
+Such a programmer takes one file holding the whole chip: the flash, then the 5 config bytes. The build writes one per chip, because the N76E003 has 18 KB of flash and the MS51XB9AE 16 KB. Don't give it `aprom.bin` or `boot.bin` alone: the chip would not start this firmware.
 
-tuya:
+First do the three checks under [Wiring](#wiring). If the programmer powers the chip, the board must have no other supply.
 
-switch:
-  - platform: tuya
-    name: Relay
-    switch_datapoint: 1
+1. Read the chip and save the dump on your computer. It is the only copy of the stock firmware. Note which chip the programmer reports.
+2. Check the two guessed pins, as in step 3 below. Set them in `config.h` and build.
+3. Flash `full-n76e003.bin` or `full-ms51.bin`, the one for your chip.
+4. Check the board as in step 6 below.
 
-binary_sensor:
-  - platform: tuya
-    name: Contact
-    sensor_datapoint: 101
-
-update:
-  - platform: tuya_mcu_dfu
-    name: MCU firmware
-    source: manifest.json  # from build/n76e003, with update.bin beside it
-    chip_family: CK4A
-```
+To go back to the stock firmware, flash the dump you saved. If the chip reports that it is locked, nothing can be read, and flashing erases the stock firmware for good.
 
 ## Flash it from a Raspberry Pi 3B+
 
@@ -151,7 +139,9 @@ The first two only read the chip. Do not skip them: the stock firmware cannot be
 
 5. Run step 1 again. The config bytes should read `7F FB EF FF 0F`.
 
-6. Disconnect the Pi, leave the gate motor disconnected, and power the board. ESPHome should find product `ck400a_io`, version `1.0.0`. Check that Contact follows the contact, and that the relay clicks only when you switch it on and lets go after a second. Then connect the gate.
+6. Disconnect the Pi, leave the gate motor disconnected, and power the board. ESPHome should find product `ck400a_io`, version `1.0.0`. Check that Contact follows the contact, and that the relay clicks only when you press **Press** and lets go after a second. Then connect the gate.
+
+To go back to the stock firmware, run `-w stock-a.bin -l stock-a-ldrom.bin -c stock-a-config.json` (leave `-l` out if you got no LDROM file), then run step 1 again and compare the config bytes with the first ones.
 
 If step 1 finds no chip, check the wiring. A chip with its reset pin disabled is harder to reach. JesseMcL's [flashing script](https://github.com/JesseMcL/GL-C-301W_ESPHome/blob/83a6a3c/mcu/scripts/pi_flash.py) for such a board has you power it up while the tool keeps retrying. None of this is tested here.
 
@@ -161,7 +151,7 @@ If step 1 finds no chip, check the wiring. A chip with its reset pin disabled is
 python3 test/test_n76e003.py
 ```
 
-It builds the two images and runs them on an emulated chip, playing the Wi-Fi module: relay and its 1 s limit, contact, confirmation, updates (the largest one and one cut off by a power loss), the watchdog and the fallback to the bootloader. About a minute.
+It builds the images and runs them on an emulated chip, playing the Wi-Fi module: relay and its 1 s limit, contact, confirmation, updates (the largest one and one cut off by a power loss), the watchdog and the fallback to the bootloader. About a minute.
 
 The emulator follows the datasheet, so the test cannot find what the datasheet gets wrong or what I read wrong into both. Still untested: a real chip, its flash and UART timing, brown-out, the programming steps above and every pin of the board.
 
